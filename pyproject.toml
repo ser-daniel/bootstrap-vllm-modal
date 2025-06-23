@@ -1,0 +1,42 @@
+[project]
+name = "solo-reader-lm"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "misthedge", email = "ds@fstd.space" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.13",
+    "modal>=0.65.0",
+    "pre-commit>=4.2.0",
+    "python-multipart>=0.0.9",
+    "requests>=2.31.0",
+    "torch>=2.7.1",
+    "transformers>=4.52.4",
+    "uvicorn>=0.34.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-cov>=4.0.0",
+    "pytest-asyncio>=0.21.0",
+    "httpx>=0.25.0",
+    "safety>=3.0.0",
+    "bandit>=1.7.5",
+    "black>=23.0.0",
+    "isort>=5.12.0",
+    "flake8>=6.0.0",
+    "mypy>=1.5.0",
+]
+
+[project.scripts]
+solo-reader-lm = "solo_reader_lm:main"
+dev = "solo_reader_lm.main:dev_server"
+prod = "solo_reader_lm.main:prod_server"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
