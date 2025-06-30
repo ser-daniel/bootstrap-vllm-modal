@@ -1,0 +1,35 @@
+stages:
+  - deploy
+
+variables:
+  UV_CACHE_DIR: .cache/uv
+
+# Deploy to Modal
+deploy:
+  stage: deploy
+  image: python:3.11-slim
+  cache:
+    key: uv-cache
+    paths:
+      - .cache/uv
+  before_script:
+    # Install uv
+    - pip install uv
+    # Verify Modal credentials are set
+    - |
+      if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+        echo "Error: Modal credentials not set. Please set MODAL_TOKEN_ID and MODAL_TOKEN_SECRET as CI/CD variables."
+        exit 1
+      fi
+    # Set up Modal credentials
+    - mkdir -p ~/.modal
+    - echo "$MODAL_TOKEN_ID" > ~/.modal/token-id
+    - echo "$MODAL_TOKEN_SECRET" > ~/.modal/token-secret
+  script:
+    # Install dependencies and deploy
+    - uv sync
+    - uv run modal deploy src/solo_reader_lm/api.py
+  only:
+    - main
+    - /^v\d+\.\d+\.\d+.*$/  # Deploy on version tags (e.g., v1.0.0, v1.0.0-beta)
+  when: manual  # Require manual trigger for deployment 
