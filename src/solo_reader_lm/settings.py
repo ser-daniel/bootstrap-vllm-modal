@@ -68,17 +68,19 @@ class Defaults(BaseModel):
         path=model_dir.as_posix(),
     )
     sampling: ModelSamplingParams = ModelSamplingParams(
+        n=3,
+        best_of=1,
         max_tokens=16000,  # Allow ~80% of input size for content-heavy chunks
         temperature=0,
-        top_p=1,
-        top_k=10,
+        top_p=0.4,
+        top_k=4,
         repetition_penalty=1.1,  # Reduced from 1.26 to prevent weird behavior
         presence_penalty=0.1,  # Reduced to allow natural text flow
         frequency_penalty=0.1,  # Reduced to prevent over-constraint
     )
     chunking: ModelChunkingParams = ModelChunkingParams(
         min_chunk_tokens=4000,
-        max_chunk_tokens=5000,
+        max_chunk_tokens=8000,
     )
     engine: ModelEngineSettings = ModelEngineSettings(
         path=base.path,

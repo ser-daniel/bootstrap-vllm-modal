@@ -138,7 +138,7 @@ def format_messages_for_mistral(messages: list[dict]) -> str:
 
 @app.cls(
     image=image,
-    gpu=f"A100:{defaults.engine.tensor_parallel_size}",
+    gpu=f"H100:{defaults.engine.tensor_parallel_size}",
     scaledown_window=5 * 60,
     timeout=60 * 60,
     volumes={
@@ -204,7 +204,7 @@ class Inference:
 
 
 @app.function(timeout=60 * 60)
-@modal.concurrent(max_inputs=6)
+@modal.concurrent(max_inputs=12)
 async def result_stream(html_chunks: list[dict]):
     """Stream results for HTML chunks with automatic semantic chunking."""
     try:
