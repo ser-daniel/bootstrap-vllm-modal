@@ -1,6 +1,6 @@
-import html
 import json
 import pathlib
+import re
 
 import modal
 from fastapi.responses import StreamingResponse
@@ -16,7 +16,6 @@ image = (
         "fastapi[standard]",
         "transformers",
         "vllm==0.9.1",
-        "mistral_common",  # Required for Mistral models
         "huggingface_hub[hf_transfer]==0.32.0",
         "flashinfer-python==0.2.6.post1",
         "beautifulsoup4",
@@ -43,26 +42,58 @@ app = modal.App(
 
 with image.imports():
     import logging
+    import re
     import time
     import uuid
     from collections.abc import AsyncIterator
 
     from bs4 import BeautifulSoup, NavigableString, Tag  # type: ignore  # noqa: F401
-    from mistral_common.protocol.instruct.messages import (
-        AssistantMessage,
-        SystemMessage,
-        UserMessage,
-    )
-    from mistral_common.protocol.instruct.request import ChatCompletionRequest
+    from transformers import AutoTokenizer
     from vllm import SamplingParams  # type: ignore
     from vllm.config import CompilationConfig  # type: ignore
     from vllm.engine.arg_utils import AsyncEngineArgs  # type: ignore
     from vllm.engine.async_llm_engine import AsyncLLMEngine  # type: ignore
 
 
-@app.function(timeout=60 * 60)
+def recommended_readerlm_processing(html_content: str) -> str:
+    SCRIPT_PATTERN = r"<[ ]*script.*?\/[ ]*script[ ]*>"
+    STYLE_PATTERN = r"<[ ]*style.*?\/[ ]*style[ ]*>"
+    META_PATTERN = r"<[ ]*meta.*?>"
+    COMMENT_PATTERN = r"<[ ]*!--.*?--[ ]*>"
+    LINK_PATTERN = r"<[ ]*link.*?>"
+    BASE64_IMG_PATTERN = r'<img[^>]+src="data:image/[^;]+;base64,[^"]+"[^>]*>'
+    SVG_PATTERN = r"(<svg[^>]*>)(.*?)(<\/svg>)"
+
+    html_content = re.sub(
+        SCRIPT_PATTERN, "", html_content, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL
+    )
+    html_content = re.sub(
+        STYLE_PATTERN, "", html_content, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL
+    )
+    html_content = re.sub(
+        META_PATTERN, "", html_content, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL
+    )
+    html_content = re.sub(
+        COMMENT_PATTERN,
+        "",
+        html_content,
+        flags=re.IGNORECASE | re.MULTILINE | re.DOTALL,
+    )
+    html_content = re.sub(
+        LINK_PATTERN, "", html_content, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL
+    )
+    html_content = re.sub(
+        SVG_PATTERN,
+        lambda match: f"{match.group(1)}<svg></svg>{match.group(3)}",
+        html_content,
+        flags=re.DOTALL,
+    )
+    return re.sub(BASE64_IMG_PATTERN, '<img src="#"/>', html_content, flags=re.DOTALL)
+
+
+@app.function(timeout=60 * 60, image=image, volumes={"/vol/model": model_cache})
 def download_reader_model() -> None:
-    """Download and cache the Mistral model in the container image."""
+    """Download and cache the ReaderLM model in the container image."""
     from huggingface_hub import snapshot_download
 
     # Check if model is already downloaded
@@ -74,17 +105,9 @@ def download_reader_model() -> None:
     # Handle revision being None
     download_kwargs = {
         "repo_id": defaults.base.name,
-        "ignore_patterns": [
-            "*.pt",
-            "*.bin",
-        ],  # Only ignore old format weights, keep all config files
-        "local_dir": defaults.base.path,
-        "local_dir_use_symlinks": False,  # Ensure files are copied, not symlinked
+        "local_dir": f"{defaults.base.path}/{defaults.base.name}",
+        "revision": defaults.base.revision,
     }
-
-    if defaults.base.revision:
-        download_kwargs["revision"] = defaults.base.revision
-
     print(f"Downloading model {defaults.base.name} to {defaults.base.path}")
     snapshot_download(**download_kwargs)
     print("Model download completed")
@@ -95,50 +118,9 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def format_messages_for_mistral(messages: list[dict]) -> str:
-    """Convert chat messages to Mistral format and encode them properly."""
-
-    # Convert dict messages to mistral_common message objects
-    mistral_messages = []
-    for msg in messages:
-        role = msg.get("role", "")
-        content = msg.get("content", "")
-
-        if role == "system":
-            mistral_messages.append(SystemMessage(content=content))
-        elif role == "user":
-            mistral_messages.append(UserMessage(content=content))
-        elif role == "assistant":
-            mistral_messages.append(AssistantMessage(content=content))
-
-    # Create ChatCompletionRequest
-    completion_request = ChatCompletionRequest(messages=mistral_messages)
-
-    # For vLLM, we need to format this as a string prompt
-    # Let's manually format it since we don't have direct access to the tokenizer here
-    formatted_parts = []
-
-    for msg in mistral_messages:
-        if isinstance(msg, SystemMessage):
-            formatted_parts.append(f"<s>[INST] {msg.content} [/INST]")
-        elif isinstance(msg, UserMessage):
-            if formatted_parts:
-                formatted_parts.append(f"[INST] {msg.content} [/INST]")
-            else:
-                formatted_parts.append(f"<s>[INST] {msg.content} [/INST]")
-        elif isinstance(msg, AssistantMessage):
-            formatted_parts.append(f" {msg.content}</s>")
-
-    # If the last message is a user message, we need to add a space for the assistant to respond
-    if mistral_messages and isinstance(mistral_messages[-1], UserMessage):
-        formatted_parts.append(" ")
-
-    return "".join(formatted_parts)
-
-
 @app.cls(
     image=image,
-    gpu=f"H100:{defaults.engine.tensor_parallel_size}",
+    gpu=f"A100:{defaults.engine.tensor_parallel_size}",
     scaledown_window=5 * 60,
     timeout=60 * 60,
     volumes={
@@ -155,10 +137,7 @@ class Inference:
 
         # Initialize AsyncLLMEngine with Mistral-specific parameters
         engine_args = AsyncEngineArgs(
-            model=defaults.base.path,
-            tokenizer_mode="mistral",
-            config_format="mistral",
-            load_format="mistral",
+            model=defaults.base.name,
             compilation_config=defaults.engine.compilation_params.as_vllm_config(
                 CompilationConfig
             ),
@@ -182,10 +161,14 @@ class Inference:
 
     @modal.method()
     async def generate(self, prompt: list[dict]) -> AsyncIterator[str]:
-        # Format messages for Mistral
-        prompt_text = format_messages_for_mistral(prompt)
-
+        """Generate text for a single prompt."""
         request_id = str(uuid.uuid4())
+        tokenizer = AutoTokenizer.from_pretrained(defaults.base.name)
+        prompt_text = tokenizer.apply_chat_template(
+            prompt,
+            tokenize=False,
+            add_generation_prompt=True,
+        )
         results_generator = self.engine.generate(
             prompt_text,
             self.sampling_params,
@@ -202,18 +185,52 @@ class Inference:
         throughput = tokens / (time.time() - t0)
         print(f"🧠: Effective throughput of {throughput:.2f} tok/s")
 
+    @modal.method()
+    async def generate_batch(
+        self, prompts: list[list[dict]]
+    ) -> AsyncIterator[tuple[int, str]]:
+        """Generate text for multiple prompts concurrently, yielding (prompt_index, full_text) tuples."""
+        import asyncio
+
+        async def process_single_prompt(
+            prompt_idx: int, prompt: list[dict]
+        ) -> tuple[int, str]:
+            """Process a single prompt and return the complete result."""
+            chunks = []
+            async for chunk in self.generate.remote_gen.aio(prompt):
+                chunks.append(chunk)
+            return prompt_idx, "".join(chunks)
+
+        # Create tasks for all prompts
+        tasks = [
+            asyncio.create_task(process_single_prompt(i, prompt))
+            for i, prompt in enumerate(prompts)
+        ]
+
+        # Yield results as they complete
+        for completed_task in asyncio.as_completed(tasks):
+            try:
+                prompt_idx, full_text = await completed_task
+                yield (prompt_idx, full_text)
+            except Exception as e:
+                logger.error(f"Error in batch processing: {e}")
+                # We don't know which prompt failed, so we'll handle this in the caller
+
 
 @app.function(timeout=60 * 60)
 @modal.concurrent(max_inputs=12)
 async def result_stream(html_chunks: list[dict]):
     """Stream results for HTML chunks with automatic semantic chunking."""
     try:
+        import html
+
         reader = Inference()
 
         # Process each original chunk and apply semantic chunking if needed
         processed_chunks = []
         for original_idx, chunk_data in enumerate(html_chunks):
             html_content = html.unescape(chunk_data.get("chunk", ""))
+            html_content = recommended_readerlm_processing(html_content)
 
             # Apply semantic chunking
             sub_chunks = semantic_html_chunker(html_content)
@@ -234,29 +251,64 @@ async def result_stream(html_chunks: list[dict]):
             f"Processing {len(html_chunks)} original chunks split into {len(processed_chunks)} sub-chunks"
         )
 
-        # Process all sub-chunks and stream results
-        for i, chunk_info in enumerate(processed_chunks):
-            try:
-                # Collect all chunks from the streaming generator
-                chunks = []
-                async for chunk in reader.generate.remote_gen.aio(chunk_info["prompt"]):
-                    chunks.append(chunk)
+        # Process chunks in batches of 10
+        batch_size = 10
+        for batch_start in range(0, len(processed_chunks), batch_size):
+            batch_end = min(batch_start + batch_size, len(processed_chunks))
+            batch_chunks = processed_chunks[batch_start:batch_end]
 
-                output = "".join(chunks)
+            # Extract prompts for batch processing
+            batch_prompts = [chunk_info["prompt"] for chunk_info in batch_chunks]
+
+            # Track which chunks have been processed
+            completed_chunks = set()
+
+            try:
+                # Process batch and yield results as they complete
+                async for prompt_idx, output in reader.generate_batch.remote_gen.aio(
+                    batch_prompts
+                ):
+                    if prompt_idx < len(batch_chunks):
+                        chunk_info = batch_chunks[prompt_idx]
+                        global_index = batch_start + prompt_idx
+                        completed_chunks.add(prompt_idx)
+
+                        result_obj = {
+                            "index": global_index,
+                            "original_index": chunk_info["original_index"],
+                            "sub_index": chunk_info["sub_index"],
+                            "total_sub_chunks": chunk_info["total_sub_chunks"],
+                            "output": output,
+                        }
+                        yield f"data: {json.dumps(result_obj)}\n\n".encode("utf-8")
+
+                # Handle any chunks that didn't complete due to errors
+                for i, chunk_info in enumerate(batch_chunks):
+                    if i not in completed_chunks:
+                        global_index = batch_start + i
+                        result_obj = {
+                            "index": global_index,
+                            "original_index": chunk_info["original_index"],
+                            "sub_index": chunk_info["sub_index"],
+                            "total_sub_chunks": chunk_info["total_sub_chunks"],
+                            "output": "Error: Processing failed",
+                        }
+                        yield f"data: {json.dumps(result_obj)}\n\n".encode("utf-8")
 
             except Exception as e:
-                logger.error(f"Error generating text for chunk {i}: {e}")
-                output = f"Error: {str(e)}"
-
-            # Stream result with metadata for proper reassembly
-            result_obj = {
-                "index": i,
-                "original_index": chunk_info["original_index"],
-                "sub_index": chunk_info["sub_index"],
-                "total_sub_chunks": chunk_info["total_sub_chunks"],
-                "output": output,
-            }
-            yield f"data: {json.dumps(result_obj)}\n\n".encode("utf-8")
+                logger.error(f"Error generating batch {batch_start}-{batch_end}: {e}")
+                # Yield error results for any unprocessed chunks in this batch
+                for i, chunk_info in enumerate(batch_chunks):
+                    if i not in completed_chunks:
+                        global_index = batch_start + i
+                        result_obj = {
+                            "index": global_index,
+                            "original_index": chunk_info["original_index"],
+                            "sub_index": chunk_info["sub_index"],
+                            "total_sub_chunks": chunk_info["total_sub_chunks"],
+                            "output": f"Error: {str(e)}",
+                        }
+                        yield f"data: {json.dumps(result_obj)}\n\n".encode("utf-8")
 
         # Send end marker
         yield "data: [DONE]\n\n".encode("utf-8")
