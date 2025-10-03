@@ -2,8 +2,8 @@ import logging
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from solo_reader_lm.settings import defaults
-from solo_reader_lm.tokens import count_tokens_rough
+from bootstrap_modal_vllm.settings import defaults
+from bootstrap_modal_vllm.tokens import count_tokens_rough
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
