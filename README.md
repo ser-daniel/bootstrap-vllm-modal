@@ -22,7 +22,7 @@ A production-ready template for running custom LLM inference endpoints on server
 1. **Modal Account**: Sign up at [modal.com](https://modal.com)
 2. **Modal CLI**: Install and authenticate
    ```bash
-   pip install modal
+   uv tool install modal
    modal setup
    ```
 3. **HuggingFace Token** (optional): Only needed for gated models like Llama
@@ -40,7 +40,7 @@ A production-ready template for running custom LLM inference endpoints on server
 
 2. **Install dependencies**
    ```bash
-   pip install -e .
+   uv sync
    ```
 
 3. **Configure your model** (optional - change any model!)
@@ -334,6 +334,20 @@ print(response.json())
 3. **Batch requests**: Use batch endpoints when possible
 4. **Monitor costs**: Modal charges by GPU time
 5. **Set scaledown_window**: Balance between cold starts and costs
+
+## 👨‍💻 Development Setup
+
+For local development with testing and linting tools:
+
+```bash
+# Install with development dependencies
+uv sync --extra dev
+
+# Or install all optional dependencies
+uv sync --all-extras
+```
+
+This will install additional tools like pytest, black, isort, mypy, and more for development.
 
 ## 🤝 Contributing
 

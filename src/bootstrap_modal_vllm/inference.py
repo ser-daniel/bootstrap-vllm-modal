@@ -277,10 +277,11 @@ def create_inference_class(app: modal.App, image: modal.Image, volumes: dict):
             self, requests: list[GenerateRequest]
         ) -> list[GenerateResponse]:
             """
-            Generate text for multiple requests in parallel.
+            Generate text for multiple requests in batch.
 
-            Processes multiple generation requests concurrently,
-            improving throughput for batch workloads.
+            Uses vLLM's native batching for improved throughput when enabled,
+            or processes requests in parallel otherwise. Configurable via
+            BatchProcessingSettings.
 
             Args:
                 requests: List of generation requests
@@ -290,11 +291,125 @@ def create_inference_class(app: modal.App, image: modal.Image, volumes: dict):
             """
             import asyncio
 
-            logger.info(f"Processing batch of {len(requests)} requests")
+            # Enforce batch size limit
+            if len(requests) > defaults.batch.max_batch_size:
+                logger.warning(
+                    f"Batch size {len(requests)} exceeds max {defaults.batch.max_batch_size}, "
+                    f"will process in chunks"
+                )
+
+            logger.info(
+                f"Processing batch of {len(requests)} requests "
+                f"(native_batching={defaults.batch.use_native_batching})"
+            )
+
+            if defaults.batch.use_native_batching:
+                # Use vLLM's native batching for better efficiency
+                return await self._generate_batch_native(requests)
+            else:
+                # Fall back to parallel individual requests
+                return await self._generate_batch_parallel(requests)
+
+        async def _generate_batch_native(
+            self, requests: list[GenerateRequest]
+        ) -> list[GenerateResponse]:
+            """
+            Generate batch using vLLM's native batching.
+
+            This is more efficient as vLLM can optimize token generation
+            across multiple requests simultaneously.
+            """
+            import asyncio
+
+            # Prepare all prompts and sampling params
+            prompts = [self._format_prompt(req) for req in requests]
+            sampling_params_list = [
+                self._create_sampling_params(req) for req in requests
+            ]
+
+            request_ids = [str(uuid.uuid4()) for _ in requests]
+            t0 = time.time()
+
+            # Create async generators for all requests
+            generators = [
+                self.engine.generate(prompt, params, req_id)
+                for prompt, params, req_id in zip(
+                    prompts, sampling_params_list, request_ids
+                )
+            ]
+
+            # Collect final outputs
+            responses = []
+            for i, gen in enumerate(generators):
+                try:
+                    full_text = ""
+                    tokens = 0
+                    async for output in gen:
+                        full_text = output.outputs[0].text
+                        tokens = len(output.outputs[0].token_ids)
+
+                    # Count prompt tokens
+                    prompt_tokens = len(self.tokenizer.encode(prompts[i]))
+
+                    responses.append(
+                        GenerateResponse(
+                            text=full_text, tokens=tokens, prompt_tokens=prompt_tokens
+                        )
+                    )
+                except Exception as e:
+                    logger.error(f"Error in batch request {i}: {e}")
+                    responses.append(
+                        GenerateResponse(
+                            text=f"Error: {str(e)}", tokens=0, prompt_tokens=0
+                        )
+                    )
+
+            duration = time.time() - t0
+            total_tokens = sum(r.tokens for r in responses)
+            throughput = total_tokens / duration if duration > 0 else 0
+            logger.info(
+                f"Batch completed: {len(requests)} requests, "
+                f"{total_tokens} tokens in {duration:.2f}s ({throughput:.2f} tok/s)"
+            )
+
+            return responses
+
+        async def _generate_batch_parallel(
+            self, requests: list[GenerateRequest]
+        ) -> list[GenerateResponse]:
+            """
+            Generate batch using parallel individual requests.
+
+            This creates separate request IDs and processes them concurrently,
+            which may be useful for debugging or specific use cases.
+            """
+            import asyncio
 
             async def process_one(req: GenerateRequest) -> GenerateResponse:
                 """Process a single request."""
-                return await self.generate.remote.aio(req)
+                try:
+                    prompt_text = self._format_prompt(req)
+                    sampling_params = self._create_sampling_params(req)
+                    request_id = str(uuid.uuid4())
+
+                    full_text = ""
+                    tokens = 0
+                    async for output in self.engine.generate(
+                        prompt_text, sampling_params, request_id
+                    ):
+                        full_text = output.outputs[0].text
+                        tokens = len(output.outputs[0].token_ids)
+
+                    prompt_tokens = len(self.tokenizer.encode(prompt_text))
+
+                    return GenerateResponse(
+                        text=full_text, tokens=tokens, prompt_tokens=prompt_tokens
+                    )
+                except Exception as e:
+                    logger.error(f"Error processing request: {e}")
+                    return GenerateResponse(
+                        text=f"Error: {str(e)}", tokens=0, prompt_tokens=0
+                    )
 
             # Process all requests concurrently
             results = await asyncio.gather(

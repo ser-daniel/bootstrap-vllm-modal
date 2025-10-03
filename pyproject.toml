@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Production-ready template for deploying any HuggingFace model with vLLM on Modal's serverless GPU infrastructure"
 readme = "README.md"
 authors = [
-    { name = "misthedge", email = "ds@fstd.space" }
+    { name = "ser-daniel", email = "ds@fstd.space" }
 ]
 requires-python = ">=3.11"
 dependencies = [
@@ -36,9 +36,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/misthedge/bootstrap-modal-vllm"
-Repository = "https://github.com/misthedge/bootstrap-modal-vllm"
-Issues = "https://github.com/misthedge/bootstrap-modal-vllm/issues"
+Homepage = "https://github.com/ser-daniel/bootstrap-modal-vllm"
+Repository = "https://github.com/ser-daniel/bootstrap-modal-vllm"
+Issues = "https://github.com/ser-daniel/bootstrap-modal-vllm/issues"
 
 [build-system]
 requires = ["hatchling"]

@@ -73,7 +73,7 @@ with image.imports():
 
 
 @app.function(
-    timeout=60 * 60,
+    timeout=defaults.container.download_timeout,
     image=image,
     volumes={"/vol/model": model_cache},
 )
@@ -116,7 +116,7 @@ Inference = create_inference_class(app, image, volumes)
 # ============================================================================
 
 
-@app.function(timeout=30)
+@app.function(timeout=defaults.container.health_check_timeout)
 @modal.web_endpoint(method="GET", label="health")
 def health_check() -> HealthCheckResponse:
     """
@@ -131,7 +131,7 @@ def health_check() -> HealthCheckResponse:
     )
 
 
-@app.function(timeout=30)
+@app.function(timeout=defaults.container.health_check_timeout)
 @modal.web_endpoint(method="GET", label="info")
 def model_info() -> ModelInfoResponse:
     """
@@ -232,7 +232,7 @@ async def generate_stream(request: GenerateRequest):
     timeout=defaults.container.timeout,
     min_containers=defaults.container.min_containers,
 )
-@modal.concurrent(max_inputs=12)
+@modal.concurrent(max_inputs=defaults.container.api_max_inputs)
 @modal.fastapi_endpoint(method="POST", label="generate-batch")
 async def generate_batch(request: BatchGenerateRequest) -> BatchGenerateResponse:
     """
@@ -314,8 +314,8 @@ ENABLE_HTML_ENDPOINT = os.getenv("ENABLE_HTML_ENDPOINT", "false").lower() == "tr
 
 if ENABLE_HTML_ENDPOINT:
 
-    @app.function(timeout=60 * 60, min_containers=0)
-    @modal.concurrent(max_inputs=12)
+    @app.function(timeout=defaults.container.timeout, min_containers=0)
+    @modal.concurrent(max_inputs=defaults.container.api_max_inputs)
     @modal.fastapi_endpoint(method="POST", label="html-to-text")
     async def html_to_text(request: HtmlToTextRequest):
         """

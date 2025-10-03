@@ -217,6 +217,27 @@ class ModalGPUSettings(BaseModel):
         return self.gpu_type
 
 
+class BatchProcessingSettings(BaseModel):
+    """
+    Batch processing configuration.
+
+    Controls how batch requests are processed.
+    """
+
+    max_batch_size: int = Field(
+        default=32,
+        description="Maximum number of requests to process in a single batch",
+    )
+    use_native_batching: bool = Field(
+        default=True,
+        description="Use vLLM native batching (True) vs parallel individual requests (False)",
+    )
+    batch_timeout_ms: int = Field(
+        default=100,
+        description="Maximum time to wait for batching requests (milliseconds)",
+    )
+
+
 class ModalContainerSettings(BaseModel):
     """
     Container configuration for Modal deployment.
@@ -247,6 +268,19 @@ class ModalContainerSettings(BaseModel):
     max_inputs: int = Field(
         default=512,
         description="Maximum concurrent inputs per container",
+    )
+    # Specific timeouts for different operations
+    download_timeout: int = Field(
+        default=3600,
+        description="Timeout for model download in seconds (1 hour)",
+    )
+    health_check_timeout: int = Field(
+        default=30,
+        description="Timeout for health check endpoint in seconds",
+    )
+    api_max_inputs: int = Field(
+        default=12,
+        description="Maximum concurrent inputs for API endpoints",
     )
 
 
@@ -346,6 +380,12 @@ class Defaults(BaseModel):
         gpu_count=int(os.getenv("GPU_COUNT")) if os.getenv("GPU_COUNT") else None,
     )
 
+    batch: BatchProcessingSettings = BatchProcessingSettings(
+        max_batch_size=int(os.getenv("MAX_BATCH_SIZE", "32")),
+        use_native_batching=os.getenv("USE_NATIVE_BATCHING", "true").lower() == "true",
+        batch_timeout_ms=int(os.getenv("BATCH_TIMEOUT_MS", "100")),
+    )
+
     container: ModalContainerSettings = ModalContainerSettings(
         min_containers=int(os.getenv("MIN_CONTAINERS", "0")),
         max_containers=int(os.getenv("MAX_CONTAINERS", "10")),
@@ -353,6 +393,9 @@ class Defaults(BaseModel):
         timeout=int(os.getenv("TIMEOUT", "3600")),
         container_idle_timeout=int(os.getenv("CONTAINER_IDLE_TIMEOUT", "300")),
         max_inputs=int(os.getenv("MAX_INPUTS", "512")),
+        download_timeout=int(os.getenv("DOWNLOAD_TIMEOUT", "3600")),
+        health_check_timeout=int(os.getenv("HEALTH_CHECK_TIMEOUT", "30")),
+        api_max_inputs=int(os.getenv("API_MAX_INPUTS", "12")),
     )
 
 

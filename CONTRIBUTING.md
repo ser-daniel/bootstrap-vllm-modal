@@ -111,7 +111,7 @@ Documentation improvements are always welcome:
 
 5. **Install dependencies:**
    ```bash
-   pip install -e ".[dev]"
+   uv sync --all-extras
    ```
 
 6. **Install pre-commit hooks:**
