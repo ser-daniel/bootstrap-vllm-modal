@@ -1,6 +1,6 @@
-# Contributing to bootstrap-modal-vllm
+# Contributing to vllm-forge
 
-Thank you for your interest in contributing to bootstrap-modal-vllm! We welcome contributions from the community and are grateful for your support.
+Thank you for your interest in contributing to vllm-forge! We welcome contributions from the community and are grateful for your support.
 
 ## 🤝 Code of Conduct
 
@@ -94,13 +94,13 @@ Documentation improvements are always welcome:
 
 2. **Clone your fork:**
    ```bash
-   git clone https://github.com/YOUR_USERNAME/bootstrap-modal-vllm.git
-   cd bootstrap-modal-vllm
+   git clone https://github.com/YOUR_USERNAME/vllm-forge.git
+   cd vllm-forge
    ```
 
 3. **Add upstream remote:**
    ```bash
-   git remote add upstream https://github.com/misthedge/bootstrap-modal-vllm.git
+   git remote add upstream https://github.com/misthedge/vllm-forge.git
    ```
 
 4. **Create a virtual environment:**
@@ -139,10 +139,10 @@ Documentation improvements are always welcome:
    pytest
    
    # Test deployment locally
-   modal run src/bootstrap_modal_vllm/api.py::main
+   modal run src/vllm_forge/api.py::main
    
    # Deploy to Modal
-   modal deploy src/bootstrap_modal_vllm/api.py
+   modal deploy src/vllm_forge/api.py
    ```
 
 4. **Commit your changes:**
@@ -234,7 +234,7 @@ pytest
 pytest tests/test_api.py
 
 # Run with coverage
-pytest --cov=bootstrap_modal_vllm
+pytest --cov=vllm_forge
 ```
 
 ### Writing Tests
@@ -377,8 +377,8 @@ Any other context about the problem.
 
 ## 📞 Getting Help
 
-- **Questions?** Open a [GitHub Discussion](https://github.com/misthedge/bootstrap-modal-vllm/discussions)
-- **Found a bug?** Open an [Issue](https://github.com/misthedge/bootstrap-modal-vllm/issues)
+- **Questions?** Open a [GitHub Discussion](https://github.com/misthedge/vllm-forge/discussions)
+- **Found a bug?** Open an [Issue](https://github.com/misthedge/vllm-forge/issues)
 - **Want to chat?** Join our community (if we have one)
 
 ## 📜 License
@@ -387,7 +387,7 @@ By contributing, you agree that your contributions will be licensed under the MI
 
 ## 🙏 Thank You!
 
-Every contribution, no matter how small, is valuable. Thank you for helping make bootstrap-modal-vllm better!
+Every contribution, no matter how small, is valuable. Thank you for helping make vllm-forge better!
 
 ---
 

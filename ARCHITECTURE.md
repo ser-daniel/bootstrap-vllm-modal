@@ -1,6 +1,6 @@
 # Architecture & Design
 
-This document describes the architecture and design decisions of bootstrap-modal-vllm.
+This document describes the architecture and design decisions of vllm-forge.
 
 ## 🎯 Design Goals
 
@@ -13,8 +13,8 @@ This document describes the architecture and design decisions of bootstrap-modal
 ## 📦 Project Structure
 
 ```
-bootstrap-modal-vllm/
-├── src/bootstrap_modal_vllm/
+vllm-forge/
+├── src/vllm_forge/
 │   ├── __init__.py           # Package exports
 │   ├── api.py                # FastAPI endpoints (main entry point)
 │   ├── inference.py          # vLLM inference engine wrapper
@@ -168,7 +168,7 @@ GenerateResponse → FastAPI → JSON → Client
 
 **Example**:
 ```bash
-MODEL_NAME=mistralai/Mistral-7B-Instruct-v0.3 modal deploy src/bootstrap_modal_vllm/api.py
+MODEL_NAME=mistralai/Mistral-7B-Instruct-v0.3 modal deploy src/vllm_forge/api.py
 ```
 
 ### 3. Factory Pattern for Inference Class
@@ -235,8 +235,8 @@ if ENABLE_HTML_ENDPOINT:
 **Why**: Debugging "model won't load" is frustrating. Validate before deploying.
 
 ```bash
-python -m bootstrap_modal_vllm.cli validate meta-llama/Llama-3.2-3B-Instruct
-python -m bootstrap_modal_vllm.cli estimate-gpu meta-llama/Llama-3.1-8B-Instruct
+python -m vllm_forge.cli validate meta-llama/Llama-3.2-3B-Instruct
+python -m vllm_forge.cli estimate-gpu meta-llama/Llama-3.1-8B-Instruct
 ```
 
 **Benefits**:
@@ -309,7 +309,7 @@ gpu_type: str = Field(default="A100", description="GPU type")
 
 1. **Local Development**: Edit code, test with `modal run`
 2. **Configuration**: Set environment variables or use preset
-3. **Deploy**: `modal deploy src/bootstrap_modal_vllm/api.py`
+3. **Deploy**: `modal deploy src/vllm_forge/api.py`
 4. **Modal**:
    - Builds container image (cached after first build)
    - Downloads model to persistent volume (cached)

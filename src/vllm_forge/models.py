@@ -9,7 +9,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-
 # ============================================================================
 # CHAT & GENERATION MODELS
 # ============================================================================
@@ -67,31 +66,6 @@ class BatchGenerateResponse(BaseModel):
     """Response from batch generation."""
 
     responses: list[GenerateResponse] = Field(..., description="List of responses")
-
-
-# ============================================================================
-# OPTIONAL: HTML PROCESSING MODELS
-# ============================================================================
-
-
-class HtmlChunk(BaseModel):
-    """A chunk of HTML content."""
-
-    html: str = Field(..., description="HTML content")
-
-
-class HtmlToTextRequest(BaseModel):
-    """Request for HTML to text conversion."""
-
-    chunks: list[HtmlChunk] = Field(..., description="List of HTML chunks to process")
-
-
-class HtmlToTextResponse(BaseModel):
-    """Response from HTML to text conversion."""
-
-    results: list[dict[str, str]] = Field(
-        ..., description="List of results with html and markdown keys"
-    )
 
 
 # ============================================================================

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """
-CLI tools for bootstrap-modal-vllm.
+CLI tools for vllm-forge.
 
-Provides utilities for model validation, GPU estimation, and deployment.
+Provides utilities for model validation, GPU estimation, deployment specs,
+and multi-model management.
 
 Usage:
-    python -m bootstrap_modal_vllm.cli --help
+    python -m vllm_forge.cli --help
 """
 
+import json
+import pathlib
 import re
 import sys
 from typing import Optional
@@ -17,6 +20,11 @@ try:
 except ImportError:
     print("Error: requests library not installed. Install with: pip install requests")
     sys.exit(1)
+
+try:
+    import yaml
+except ImportError:
+    yaml = None  # type: ignore
 
 
 # ============================================================================
@@ -313,8 +321,172 @@ def list_popular_models():
     print("\n" + "=" * 80)
     print("\n💡 To use a model, set MODEL_NAME environment variable:")
     print(
-        "   MODEL_NAME=meta-llama/Llama-3.2-3B-Instruct modal deploy src/bootstrap_modal_vllm/api.py"
+        "   MODEL_NAME=meta-llama/Llama-3.2-3B-Instruct modal deploy src/vllm_forge/api.py"
     )
+
+
+# ============================================================================
+# DEPLOYMENT SPEC COMMANDS
+# ============================================================================
+
+
+def validate_spec(spec_file: str):
+    """Validate a deployment specification file."""
+    from vllm_forge.multi_deploy import validate_spec_file
+
+    print(f"🔍 Validating spec file: {spec_file}\n")
+
+    valid, message = validate_spec_file(spec_file)
+
+    if valid:
+        print(f"✅ {message}")
+
+        # Show details
+        from vllm_forge.model_spec import DeploymentSpec
+
+        spec = DeploymentSpec.from_file(spec_file)
+        print(f"\nDeployment: {spec.deployment.name}")
+        print(f"Models ({len(spec.models)}):")
+        for model in spec.models:
+            print(f"  • {model.name}: {model.model_id}")
+            print(f"    GPU: {model.gpu.type.value} x{model.gpu.count}")
+            print(f"    Context: {model.vllm.max_model_len}")
+    else:
+        print(f"❌ {message}")
+        sys.exit(1)
+
+
+def estimate_spec_cost(spec_file: str):
+    """Estimate cost for a deployment spec."""
+    from vllm_forge.model_spec import DeploymentSpec
+    from vllm_forge.multi_deploy import estimate_deployment_cost
+
+    print(f"💰 Estimating costs for: {spec_file}\n")
+
+    spec = DeploymentSpec.from_file(spec_file)
+    costs = estimate_deployment_cost(spec)
+
+    print(f"Deployment: {spec.deployment.name}")
+    print(f"=" * 80)
+
+    print(f"\n📊 Per-Model Costs:")
+    for model_cost in costs["models"]:
+        print(f"\n  {model_cost['model']} ({model_cost['gpu']})")
+        print(f"    Min: ${model_cost['min_cost_hourly']:.2f}/hour")
+        print(f"    Max: ${model_cost['max_cost_hourly']:.2f}/hour")
+
+    print(f"\n" + "=" * 80)
+    print(f"\n💵 Total Estimated Costs:")
+    print(
+        f"  Hourly:  ${costs['total_hourly_min']:.2f} - ${costs['total_hourly_max']:.2f}"
+    )
+    print(
+        f"  Daily:   ${costs['total_daily_min']:.2f} - ${costs['total_daily_max']:.2f}"
+    )
+    print(
+        f"  Monthly: ${costs['total_monthly_min']:.2f} - ${costs['total_monthly_max']:.2f}"
+    )
+
+    print(f"\n📝 Notes:")
+    for note in costs["notes"]:
+        print(f"  • {note}")
+
+
+def generate_spec(output_file: str, interactive: bool = True):
+    """Generate a deployment specification file."""
+    if not yaml:
+        print("❌ Error: pyyaml not installed. Install with: pip install pyyaml")
+        sys.exit(1)
+
+    from vllm_forge.model_spec import (
+        DeploymentMetadata,
+        DeploymentSpec,
+        GPUType,
+        create_model_spec,
+    )
+
+    print("🚀 Generating deployment specification\n")
+
+    if interactive:
+        # Interactive mode
+        deployment_name = input("Deployment name: ").strip() or "my-llm-deployment"
+        num_models = int(input("Number of models (1-10): ") or "2")
+
+        models = []
+        for i in range(num_models):
+            print(f"\n--- Model {i + 1} ---")
+            name = input(f"  Model name (e.g., 'llama-3b'): ").strip()
+            model_id = input(
+                f"  HuggingFace ID (e.g., 'meta-llama/Llama-3.2-3B-Instruct'): "
+            ).strip()
+            gpu_type_str = (
+                input(f"  GPU type (A100/A10G/H100/T4/L4/L40S) [A100]: ").strip()
+                or "A100"
+            )
+            gpu_count = int(input(f"  GPU count [1]: ") or "1")
+            max_len = int(input(f"  Max context length [8192]: ") or "8192")
+
+            try:
+                gpu_type = GPUType(gpu_type_str)
+            except ValueError:
+                print(f"  ⚠️  Invalid GPU type, using A100")
+                gpu_type = GPUType.A100
+
+            models.append(
+                create_model_spec(
+                    name=name,
+                    model_id=model_id,
+                    gpu_type=gpu_type,
+                    gpu_count=gpu_count,
+                    max_model_len=max_len,
+                )
+            )
+
+        spec = DeploymentSpec(
+            deployment=DeploymentMetadata(name=deployment_name),
+            models=models,
+        )
+    else:
+        # Non-interactive: create example spec
+        from vllm_forge.model_spec import create_simple_spec
+
+        spec = create_simple_spec(
+            "my-llm-deployment",
+            [
+                ("llama-3b", "meta-llama/Llama-3.2-3B-Instruct"),
+                ("mistral-7b", "mistralai/Mistral-7B-Instruct-v0.3"),
+            ],
+        )
+
+    # Save to file
+    spec.to_file(output_file)
+    print(f"\n✅ Spec saved to: {output_file}")
+    print(f"\nNext steps:")
+    print(f"  1. Review and edit: {output_file}")
+    print(
+        f"  2. Validate: python -m vllm_forge.cli validate-spec {output_file}"
+    )
+    print(f"  3. Deploy: modal deploy --spec {output_file}")
+
+
+def list_spec_models(spec_file: str):
+    """List all models in a spec file."""
+    from vllm_forge.model_spec import DeploymentSpec
+
+    spec = DeploymentSpec.from_file(spec_file)
+
+    print(f"📦 Deployment: {spec.deployment.name}\n")
+    print(f"Models ({len(spec.models)}):\n")
+
+    for model in spec.models:
+        print(f"  {model.name}")
+        print(f"    Model ID: {model.model_id}")
+        print(f"    GPU: {model.gpu.type.value} x{model.gpu.count}")
+        print(f"    Context: {model.vllm.max_model_len}")
+        print(
+            f"    Scaling: {model.scaling.min_containers}-{model.scaling.max_containers} containers"
+        )
+        print()
 
 
 # ============================================================================
@@ -327,18 +499,30 @@ def main():
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="bootstrap-modal-vllm CLI tools",
+        description="vllm-forge CLI tools",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
   # List popular models
-  python -m bootstrap_modal_vllm.cli list-models
+  python -m vllm_forge.cli list-models
 
   # Validate a model
-  python -m bootstrap_modal_vllm.cli validate mistralai/Mistral-7B-Instruct-v0.3
+  python -m vllm_forge.cli validate mistralai/Mistral-7B-Instruct-v0.3
 
   # Estimate GPU requirements
-  python -m bootstrap_modal_vllm.cli estimate-gpu meta-llama/Llama-3.1-8B-Instruct --context 32768
+  python -m vllm_forge.cli estimate-gpu meta-llama/Llama-3.1-8B-Instruct --context 32768
+
+  # Generate a deployment spec
+  python -m vllm_forge.cli generate-spec specs/production.yaml
+
+  # Validate a spec
+  python -m vllm_forge.cli validate-spec specs/production.yaml
+
+  # Estimate spec costs
+  python -m vllm_forge.cli estimate-cost specs/production.yaml
+
+  # List models in spec
+  python -m vllm_forge.cli list-spec specs/production.yaml
         """,
     )
 
@@ -367,6 +551,37 @@ Examples:
         help="Maximum context length (default: 8192)",
     )
 
+    # Generate spec command
+    gen_spec_parser = subparsers.add_parser(
+        "generate-spec", help="Generate a deployment specification file"
+    )
+    gen_spec_parser.add_argument(
+        "output", help="Output file path (e.g., specs/production.yaml)"
+    )
+    gen_spec_parser.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="Generate example spec without prompts",
+    )
+
+    # Validate spec command
+    validate_spec_parser = subparsers.add_parser(
+        "validate-spec", help="Validate a deployment specification file"
+    )
+    validate_spec_parser.add_argument("spec_file", help="Path to spec file")
+
+    # Estimate cost command
+    estimate_cost_parser = subparsers.add_parser(
+        "estimate-cost", help="Estimate deployment costs from spec"
+    )
+    estimate_cost_parser.add_argument("spec_file", help="Path to spec file")
+
+    # List spec models command
+    list_spec_parser = subparsers.add_parser(
+        "list-spec", help="List models in a deployment spec"
+    )
+    list_spec_parser.add_argument("spec_file", help="Path to spec file")
+
     args = parser.parse_args()
 
     if not args.command:
@@ -387,6 +602,18 @@ Examples:
         result = estimate_gpu_requirements(args.model, args.context)
         if "error" in result:
             sys.exit(1)
+
+    elif args.command == "generate-spec":
+        generate_spec(args.output, interactive=not args.non_interactive)
+
+    elif args.command == "validate-spec":
+        validate_spec(args.spec_file)
+
+    elif args.command == "estimate-cost":
+        estimate_spec_cost(args.spec_file)
+
+    elif args.command == "list-spec":
+        list_spec_models(args.spec_file)
 
 
 if __name__ == "__main__":

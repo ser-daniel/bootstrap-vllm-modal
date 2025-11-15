@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
 """
-Usage examples for bootstrap-modal-vllm API.
+Usage examples for vllm-forge API.
 
 This script demonstrates how to use the deployed Modal endpoints
 for various text generation tasks.
 
 Prerequisites:
-1. Deploy the Modal app: modal deploy src/bootstrap_modal_vllm/api.py
+1. Deploy the Modal app: modal deploy src/vllm_forge/api.py
 2. Get your endpoint URL from Modal dashboard
 3. Update the BASE_URL below with your actual endpoint
 """
 
 import json
-import requests
-from typing import List, Dict
+from typing import Dict, List
 
+import requests
 
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
 
 # Replace with your actual Modal endpoint URL
-BASE_URL = "https://your-username--bootstrap-modal-vllm"
+BASE_URL = "https://your-username--vllm-forge"
 
 # Endpoint URLs
 GENERATE_URL = f"{BASE_URL}-generate.modal.run"
@@ -402,7 +402,7 @@ def advanced_error_handling():
 def main():
     """Run all examples."""
     print("\n" + "=" * 70)
-    print("bootstrap-modal-vllm Usage Examples")
+    print("vllm-forge Usage Examples")
     print("=" * 70)
     print(f"\nBase URL: {BASE_URL}")
     print("\n⚠️  Make sure to update BASE_URL with your actual Modal endpoint!")
@@ -457,7 +457,7 @@ if __name__ == "__main__":
         print(
             "\n⚠️  WARNING: Please update BASE_URL in this script with your actual Modal endpoint!"
         )
-        print("Deploy with: modal deploy src/bootstrap_modal_vllm/api.py")
+        print("Deploy with: modal deploy src/vllm_forge/api.py")
         print("Then get your endpoint URL from the Modal dashboard.\n")
         exit(1)
 

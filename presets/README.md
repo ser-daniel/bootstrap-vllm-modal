@@ -8,14 +8,14 @@ These presets provide optimized settings for each model out of the box.
 Deploy with a preset:
 
 ```bash
-modal deploy src/bootstrap_modal_vllm/api.py --env-file presets/mistral-7b.env
+modal deploy src/vllm_forge/api.py --env-file presets/mistral-7b.env
 ```
 
 Or copy to `.env` for local configuration:
 
 ```bash
 cp presets/llama-3.2-3b.env .env
-modal deploy src/bootstrap_modal_vllm/api.py
+modal deploy src/vllm_forge/api.py
 ```
 
 ## Available Presets

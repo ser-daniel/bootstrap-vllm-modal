@@ -1,0 +1,115 @@
+# Production Deployment Example
+#
+# This is a production-ready configuration with multiple models
+# for different use cases, optimized for reliability and performance.
+
+deployment:
+  name: production-llm-api
+  description: Production LLM API with multi-model support
+  version: "2.0"
+  tags:
+    - production
+    - high-availability
+
+models:
+  # Primary general-purpose model (always available)
+  - name: llama-8b
+    model_id: meta-llama/Llama-3.1-8B-Instruct
+
+    gpu:
+      type: A100-80GB
+      count: 1
+
+    vllm:
+      max_model_len: 32768  # 32k context
+      gpu_memory_utilization: 0.93
+      dtype: auto
+      enable_prefix_caching: true
+      trust_remote_code: false
+
+    sampling:
+      max_tokens: 4096
+      temperature: 0.7
+      top_p: 0.9
+      top_k: 50
+      repetition_penalty: 1.05
+
+    scaling:
+      min_containers: 2  # High availability
+      max_containers: 20
+      scaledown_window: 600  # 10 minutes
+      timeout: 3600
+      max_inputs: 512
+
+    system_message: You are a helpful, accurate, and reliable AI assistant.
+
+  # Fast model for simple queries (cost-optimized)
+  - name: llama-3b-fast
+    model_id: meta-llama/Llama-3.2-3B-Instruct
+
+    gpu:
+      type: T4
+      count: 1
+
+    vllm:
+      max_model_len: 8192
+      gpu_memory_utilization: 0.85
+      enable_prefix_caching: true
+
+    sampling:
+      max_tokens: 1024
+      temperature: 0.7
+
+    scaling:
+      min_containers: 1
+      max_containers: 15
+      scaledown_window: 300
+
+    system_message: You are a fast and efficient AI assistant.
+
+  # Multilingual model
+  - name: qwen-7b
+    model_id: Qwen/Qwen2.5-7B-Instruct
+
+    gpu:
+      type: A100-80GB
+      count: 1
+
+    vllm:
+      max_model_len: 32768
+      gpu_memory_utilization: 0.90
+      enable_prefix_caching: true
+
+    sampling:
+      max_tokens: 2048
+      temperature: 0.7
+
+    scaling:
+      min_containers: 0
+      max_containers: 5
+
+    system_message: You are a multilingual AI assistant fluent in many languages.
+
+  # Specialized code model
+  - name: code-specialist
+    model_id: deepseek-ai/deepseek-coder-6.7b-instruct
+
+    gpu:
+      type: A10
+      count: 1
+
+    vllm:
+      max_model_len: 16384
+      gpu_memory_utilization: 0.90
+      enable_prefix_caching: true
+
+    sampling:
+      max_tokens: 4096
+      temperature: 0.1  # Deterministic for code
+      top_p: 0.95
+
+    scaling:
+      min_containers: 0
+      max_containers: 8
+
+    system_message: You are an expert software engineer. Provide clean, well-documented code with clear explanations.

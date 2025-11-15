@@ -1,24 +1,24 @@
 [project]
-name = "bootstrap-modal-vllm"
+name = "vllm-forge"
 version = "0.1.0"
-description = "Production-ready template for deploying any HuggingFace model with vLLM on Modal's serverless GPU infrastructure"
+description = "Production-ready multi-model deployment system for vLLM on Modal's serverless GPU infrastructure"
 readme = "README.md"
 authors = [
     { name = "ser-daniel", email = "ds@fstd.space" }
 ]
 requires-python = ">=3.11"
 dependencies = [
-    "beautifulsoup4>=4.13.4",
     "fastapi>=0.115.13",
-    "lxml>=5.4.0",
     "modal>=0.65.0",
     "pre-commit>=4.2.0",
     "python-multipart>=0.0.9",
     "pydantic>=2.0.0",
+    "pyyaml>=6.0.1",
     "requests>=2.31.0",
     "torch>=2.7.1",
     "transformers>=4.52.4",
     "uvicorn>=0.34.3",
+    "vllm>=0.10.1.1",
 ]
 
 [project.optional-dependencies]
@@ -36,9 +36,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/ser-daniel/bootstrap-modal-vllm"
-Repository = "https://github.com/ser-daniel/bootstrap-modal-vllm"
-Issues = "https://github.com/ser-daniel/bootstrap-modal-vllm/issues"
+Homepage = "https://github.com/ser-daniel/vllm-forge"
+Repository = "https://github.com/ser-daniel/vllm-forge"
+Issues = "https://github.com/ser-daniel/vllm-forge/issues"
 
 [build-system]
 requires = ["hatchling"]

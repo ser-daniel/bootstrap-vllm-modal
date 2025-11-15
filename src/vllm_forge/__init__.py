@@ -1,20 +1,21 @@
 """
-bootstrap-modal-vllm: A template for deploying custom vLLM inference endpoints on Modal.
+vllm-forge: Multi-model deployment system for vLLM on Modal.
 
-This package provides a production-ready template for deploying any HuggingFace
-model with vLLM on Modal's serverless GPU infrastructure.
+This package provides a production-ready system for deploying single or multiple
+HuggingFace models with vLLM on Modal's serverless GPU infrastructure.
 
 Key Components:
 - api.py: Modal app with FastAPI endpoints for inference
+- multi_deploy.py: Multi-model deployment orchestration
+- model_spec.py: YAML/JSON specification system for deployments
 - settings.py: Configuration management with environment variable support
+- inference.py: Core vLLM inference engine
 - prompt.py: Flexible prompt formatting utilities
-- chunking.py: Semantic HTML/text chunking for long documents
-- tokens.py: Token counting utilities
 
 Quick Start:
     1. Install: pip install -e .
-    2. Configure: cp .env.example .env (edit as needed)
-    3. Deploy: modal deploy src/bootstrap_modal_vllm/api.py
+    2. Single model: modal deploy src/vllm_forge/api.py
+    3. Multi-model: Create a spec file and use the CLI tools
 
 For detailed documentation, see README.md
 """
@@ -23,22 +24,21 @@ __version__ = "0.1.0"
 __author__ = "misthedge"
 
 # Export key components for programmatic use
-from bootstrap_modal_vllm.models import (
+from vllm_forge.models import (
+    BatchGenerateRequest,
+    BatchGenerateResponse,
     GenerateRequest,
     GenerateResponse,
     Message,
-    BatchGenerateRequest,
-    BatchGenerateResponse,
 )
-from bootstrap_modal_vllm.settings import (
+from vllm_forge.settings import (
     Defaults,
+    ModalContainerSettings,
+    ModalGPUSettings,
     ModelBaseSettings,
     ModelEngineSettings,
     ModelSamplingParams,
-    ModelChunkingParams,
     PromptSettings,
-    ModalGPUSettings,
-    ModalContainerSettings,
     defaults,
 )
 
@@ -51,7 +51,6 @@ __all__ = [
     "ModelBaseSettings",
     "ModelEngineSettings",
     "ModelSamplingParams",
-    "ModelChunkingParams",
     "PromptSettings",
     "ModalGPUSettings",
     "ModalContainerSettings",

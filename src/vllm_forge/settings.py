@@ -1,11 +1,19 @@
 import os
 import pathlib
+from enum import Enum
 from typing import Any
 
 import pydantic
 from pydantic import BaseModel, Field
 
 VLLMConfig = Any  # can't install and use vllm in local env without cuda :(
+
+
+class DeploymentMode(str, Enum):
+    """Deployment mode for the application."""
+
+    SINGLE_MODEL = "single"  # Single model using env vars (default/legacy)
+    MULTI_MODEL = "multi"  # Multiple models from spec file
 
 
 class BindVLLMConfig(BaseModel):
@@ -54,28 +62,6 @@ class ModelSamplingParams(BindVLLMConfig):
     frequency_penalty: float = Field(
         default=0.0,
         description="Penalty based on token frequency in the text",
-    )
-
-
-class ModelChunkingParams(BaseModel):
-    """
-    Parameters for chunking long inputs.
-
-    If your input is longer than max_model_len, it will be split into chunks.
-    Set these based on your model's context window and your use case.
-    """
-
-    min_chunk_tokens: int = Field(
-        default=1000,
-        description="Minimum tokens per chunk",
-    )
-    max_chunk_tokens: int = Field(
-        default=3000,
-        description="Maximum tokens per chunk",
-    )
-    enabled: bool = Field(
-        default=False,
-        description="Whether to enable automatic chunking",
     )
 
 
@@ -328,6 +314,14 @@ class Defaults(BaseModel):
     model_config = pydantic.ConfigDict(frozen=True)
     local_dir: pathlib.Path = local_dir
 
+    # Deployment mode configuration
+    deployment_mode: DeploymentMode = DeploymentMode(
+        os.getenv("DEPLOYMENT_MODE", "single")
+    )
+    spec_file: pathlib.Path | None = (
+        pathlib.Path(os.getenv("SPEC_FILE")) if os.getenv("SPEC_FILE") else None
+    )
+
     base: ModelBaseSettings = ModelBaseSettings(
         name=os.getenv("MODEL_NAME", "meta-llama/Llama-3.2-3B-Instruct"),
         revision=os.getenv("MODEL_REVISION", None),
@@ -342,12 +336,6 @@ class Defaults(BaseModel):
         repetition_penalty=float(os.getenv("REPETITION_PENALTY", "1.0")),
         presence_penalty=float(os.getenv("PRESENCE_PENALTY", "0.0")),
         frequency_penalty=float(os.getenv("FREQUENCY_PENALTY", "0.0")),
-    )
-
-    chunking: ModelChunkingParams = ModelChunkingParams(
-        min_chunk_tokens=int(os.getenv("MIN_CHUNK_TOKENS", "1000")),
-        max_chunk_tokens=int(os.getenv("MAX_CHUNK_TOKENS", "3000")),
-        enabled=os.getenv("ENABLE_CHUNKING", "false").lower() == "true",
     )
 
     engine: ModelEngineSettings = ModelEngineSettings(

@@ -9,7 +9,7 @@ import os
 
 import modal
 
-from bootstrap_modal_vllm.settings import defaults
+from vllm_forge.settings import defaults
 
 
 def get_vllm_version() -> str:
@@ -31,7 +31,6 @@ def create_vllm_image() -> modal.Image:
     - FastAPI for web endpoints
     - Transformers for model loading
     - HuggingFace Hub with fast transfer
-    - Optional dependencies (BeautifulSoup, lxml for HTML processing)
 
     Returns:
         Configured Modal image
@@ -53,11 +52,8 @@ def create_vllm_image() -> modal.Image:
     if vllm_version == "0.9.1" and cuda_version == "cu128":
         optional_packages.append("flashinfer-python==0.2.6.post1")
 
-    # Optional: HTML processing dependencies (can be removed if not needed)
-    html_packages = ["beautifulsoup4", "lxml", "aiohttp"]
-
     # Combine all packages
-    all_packages = core_packages + optional_packages + html_packages
+    all_packages = core_packages + optional_packages
 
     image = (
         modal.Image.debian_slim()
@@ -77,7 +73,7 @@ def create_vllm_image() -> modal.Image:
                 "VLLM_LOGGING_LEVEL": os.getenv("VLLM_LOGGING_LEVEL", "INFO"),
             }
         )
-        .add_local_python_source("bootstrap_modal_vllm")
+        .add_local_python_source("vllm_forge")
     )
 
     return image

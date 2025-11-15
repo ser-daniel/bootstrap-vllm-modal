@@ -14,8 +14,8 @@ from collections.abc import AsyncIterator
 
 import modal
 
-from bootstrap_modal_vllm.models import GenerateRequest, GenerateResponse
-from bootstrap_modal_vllm.settings import defaults
+from vllm_forge.models import GenerateRequest, GenerateResponse
+from vllm_forge.settings import defaults
 
 logger = logging.getLogger(__name__)
 

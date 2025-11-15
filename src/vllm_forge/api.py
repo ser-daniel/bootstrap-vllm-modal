@@ -1,5 +1,5 @@
 """
-Bootstrap Modal vLLM API
+vLLM Forge API
 
 This is the main entry point for deploying vLLM inference on Modal.
 It provides REST API endpoints for text generation with any HuggingFace model.
@@ -7,41 +7,39 @@ It provides REST API endpoints for text generation with any HuggingFace model.
 Key Features:
 - Single and batch generation
 - Streaming support
-- Configurable via environment variables
+- Multi-model deployments
+- Configurable via environment variables or YAML specs
 - Auto-scaling with Modal
 
 Usage:
-    modal deploy src/bootstrap_modal_vllm/api.py
+    modal deploy src/vllm_forge/api.py
 
     # With custom model:
-    MODEL_NAME=mistralai/Mistral-7B-Instruct-v0.3 modal deploy src/bootstrap_modal_vllm/api.py
+    MODEL_NAME=mistralai/Mistral-7B-Instruct-v0.3 modal deploy src/vllm_forge/api.py
 """
 
 import json
 import logging
 import os
 import pathlib
-import re
 
 import modal
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from bootstrap_modal_vllm import __version__
-from bootstrap_modal_vllm.image import image, model_cache, volumes
-from bootstrap_modal_vllm.inference import create_inference_class
-from bootstrap_modal_vllm.models import (
+from vllm_forge import __version__
+from vllm_forge.image import image, model_cache, volumes
+from vllm_forge.inference import create_inference_class
+from vllm_forge.models import (
     BatchGenerateRequest,
     BatchGenerateResponse,
     GenerateRequest,
     GenerateResponse,
     HealthCheckResponse,
-    HtmlChunk,
-    HtmlToTextRequest,
     Message,
     ModelInfoResponse,
 )
-from bootstrap_modal_vllm.settings import defaults
+from vllm_forge.settings import defaults
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -49,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 # Create Modal app
 app = modal.App(
-    "bootstrap-modal-vllm",
+    "vllm-forge",
     image=image,
 )
 
@@ -59,7 +57,6 @@ with image.imports():
     import uuid
     from collections.abc import AsyncIterator
 
-    from bs4 import BeautifulSoup
     from transformers import AutoTokenizer
     from vllm import SamplingParams
     from vllm.config import CompilationConfig
@@ -262,116 +259,6 @@ async def generate_batch(request: BatchGenerateRequest) -> BatchGenerateResponse
 
 
 # ============================================================================
-# OPTIONAL: HTML TO TEXT ENDPOINT
-# ============================================================================
-# This is an example specialized endpoint. Remove if not needed.
-
-
-def recommended_html_processing(html_content: str) -> str:
-    """
-    Clean HTML for processing (optional utility).
-
-    Removes scripts, styles, and other non-content elements to reduce
-    token usage and improve output quality.
-    """
-    SCRIPT_PATTERN = r"<[ ]*script.*?\/[ ]*script[ ]*>"
-    STYLE_PATTERN = r"<[ ]*style.*?\/[ ]*style[ ]*>"
-    META_PATTERN = r"<[ ]*meta.*?>"
-    COMMENT_PATTERN = r"<[ ]*!--.*?--[ ]*>"
-    LINK_PATTERN = r"<[ ]*link.*?>"
-    BASE64_IMG_PATTERN = r'<img[^>]+src="data:image/[^;]+;base64,[^"]+"[^>]*>'
-    SVG_PATTERN = r"(<svg[^>]*>)(.*?)(<\/svg>)"
-
-    html_content = re.sub(
-        SCRIPT_PATTERN, "", html_content, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL
-    )
-    html_content = re.sub(
-        STYLE_PATTERN, "", html_content, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL
-    )
-    html_content = re.sub(
-        META_PATTERN, "", html_content, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL
-    )
-    html_content = re.sub(
-        COMMENT_PATTERN,
-        "",
-        html_content,
-        flags=re.IGNORECASE | re.MULTILINE | re.DOTALL,
-    )
-    html_content = re.sub(
-        LINK_PATTERN, "", html_content, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL
-    )
-    html_content = re.sub(
-        SVG_PATTERN,
-        lambda match: f"{match.group(1)}<svg></svg>{match.group(3)}",
-        html_content,
-        flags=re.DOTALL,
-    )
-    return re.sub(BASE64_IMG_PATTERN, '<img src="#"/>', html_content, flags=re.DOTALL)
-
-
-# Only enable HTML endpoint if explicitly requested
-ENABLE_HTML_ENDPOINT = os.getenv("ENABLE_HTML_ENDPOINT", "false").lower() == "true"
-
-if ENABLE_HTML_ENDPOINT:
-
-    @app.function(timeout=defaults.container.timeout, min_containers=0)
-    @modal.concurrent(max_inputs=defaults.container.api_max_inputs)
-    @modal.fastapi_endpoint(method="POST", label="html-to-text")
-    async def html_to_text(request: HtmlToTextRequest):
-        """
-        Convert HTML to text/markdown (example endpoint for document processing).
-
-        This is an optional example showing how to use this template for
-        specialized tasks like HTML processing. Can be removed if not needed.
-
-        Example:
-        ```json
-        {
-          "chunks": [
-            {"html": "<h1>Title</h1><p>Paragraph</p>"}
-          ]
-        }
-        ```
-        """
-        try:
-            from bootstrap_modal_vllm.chunking import semantic_html_chunker
-
-            inference = Inference()
-            results = []
-
-            for chunk_data in request.chunks:
-                # Clean HTML
-                html_content = recommended_html_processing(chunk_data.html)
-
-                # Optionally chunk if enabled
-                if defaults.chunking.enabled:
-                    sub_chunks = semantic_html_chunker(html_content)
-                else:
-                    sub_chunks = [html_content]
-
-                # Process each chunk
-                for sub_chunk in sub_chunks:
-                    # Create prompt for HTML to markdown conversion
-                    gen_request = GenerateRequest(
-                        messages=[
-                            Message(
-                                role="user",
-                                content=f"Extract the main content from the given HTML and convert it to Markdown format.\n```html\n{sub_chunk}\n```",
-                            )
-                        ]
-                    )
-
-                    response = await inference.generate.remote.aio(gen_request)
-                    results.append({"html": sub_chunk, "markdown": response.text})
-
-            return {"results": results}
-
-        except Exception as e:
-            logger.error(f"Error in html_to_text endpoint: {e}", exc_info=True)
-            raise HTTPException(status_code=500, detail=str(e))
-
-
-# ============================================================================
 # CLI COMMANDS (for local testing)
 # ============================================================================
 
@@ -381,7 +268,7 @@ def main():
     """
     Test the inference locally.
 
-    Run with: modal run src/bootstrap_modal_vllm/api.py
+    Run with: modal run src/vllm_forge/api.py
     """
     print(f"Testing {defaults.base.name}...")
     print(f"GPU: {defaults.gpu.gpu_config}")

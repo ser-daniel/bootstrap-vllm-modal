@@ -6,7 +6,7 @@ for your specific task. Modify these functions or create new ones
 based on your needs.
 """
 
-from bootstrap_modal_vllm.settings import defaults
+from vllm_forge.settings import defaults
 
 
 def create_chat_prompt(
@@ -272,36 +272,6 @@ def create_classification_prompt(
     return [{"role": "user", "content": content}]
 
 
-# ============================================================================
-# SPECIALIZED TEMPLATES (can be removed if not needed)
-# ============================================================================
-
-
-def create_html_to_markdown_prompt(html_content: str) -> list[dict]:
-    """
-    Create a prompt for HTML to Markdown conversion.
-
-    This is an example specialized use case (web scraping, document processing).
-    Can be removed if not needed for your application.
-
-    Args:
-        html_content: HTML content to convert
-
-    Returns:
-        List of messages for HTML conversion
-    """
-    return [
-        {
-            "role": "user",
-            "content": (
-                "Extract the main content from the given "
-                "HTML and convert it to Markdown format.\n"
-                f"```html\n{html_content}\n```\n"
-            ),
-        }
-    ]
-
-
 def create_sentiment_analysis_prompt(text: str) -> list[dict]:
     """
     Create a prompt for sentiment analysis.
@@ -382,7 +352,6 @@ def create_prompt(
         "extract": lambda t, **kw: create_extraction_prompt(t, **kw),
         "translate": lambda t, **kw: create_translation_prompt(t, **kw),
         "classify": lambda t, **kw: create_classification_prompt(t, **kw),
-        "html_to_markdown": lambda t, **kw: create_html_to_markdown_prompt(t),
         "sentiment": lambda t, **kw: create_sentiment_analysis_prompt(t),
     }
 

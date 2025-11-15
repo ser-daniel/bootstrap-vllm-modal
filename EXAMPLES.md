@@ -1,6 +1,6 @@
 # 📚 Configuration Examples & Use Cases
 
-This guide provides detailed examples for configuring and using `bootstrap-modal-vllm` with different models and for various use cases.
+This guide provides detailed examples for configuring and using `vllm-forge` with different models and for various use cases.
 
 ## Table of Contents
 

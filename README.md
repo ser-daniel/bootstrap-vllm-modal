@@ -1,4 +1,4 @@
-# 🚀 bootstrap-modal-vllm
+# 🚀 vllm-forge
 
 **Deploy any HuggingFace model with vLLM on Modal in minutes.** 
 
@@ -34,8 +34,8 @@ A production-ready template for running custom LLM inference endpoints on server
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/YOUR_GITHUB_USERNAME/bootstrap-modal-vllm.git
-   cd bootstrap-modal-vllm
+   git clone https://github.com/YOUR_GITHUB_USERNAME/vllm-forge.git
+   cd vllm-forge
    ```
 
 2. **Install dependencies**
@@ -54,13 +54,13 @@ A production-ready template for running custom LLM inference endpoints on server
 
 ```bash
 # Deploy with default settings (Llama 3.2 3B)
-modal deploy src/bootstrap_modal_vllm/api.py
+modal deploy src/vllm_forge/api.py
 
 # Or override the model with environment variables (no code changes needed!)
-MODEL_NAME=mistralai/Mistral-7B-Instruct-v0.3 modal deploy src/bootstrap_modal_vllm/api.py
+MODEL_NAME=mistralai/Mistral-7B-Instruct-v0.3 modal deploy src/vllm_forge/api.py
 
 # Want to try a different model? Just change MODEL_NAME:
-MODEL_NAME=Qwen/Qwen2.5-7B-Instruct MAX_MODEL_LEN=32768 modal deploy src/bootstrap_modal_vllm/api.py
+MODEL_NAME=Qwen/Qwen2.5-7B-Instruct MAX_MODEL_LEN=32768 modal deploy src/vllm_forge/api.py
 ```
 
 That's it! Your endpoint is now live 🎉
@@ -74,7 +74,7 @@ That's it! Your endpoint is now live 🎉
 After deployment, Modal provides you with a URL. Use it like this:
 
 ```bash
-curl -X POST https://YOUR_MODAL_USERNAME--bootstrap-modal-vllm-generate.modal.run \
+curl -X POST https://YOUR_MODAL_USERNAME--vllm-forge-generate.modal.run \
   -H "Content-Type: application/json" \
   -d '{
     "messages": [
@@ -89,7 +89,7 @@ curl -X POST https://YOUR_MODAL_USERNAME--bootstrap-modal-vllm-generate.modal.ru
 ```python
 import requests
 
-url = "https://YOUR_MODAL_USERNAME--bootstrap-modal-vllm-generate.modal.run"
+url = "https://YOUR_MODAL_USERNAME--vllm-forge-generate.modal.run"
 
 # Simple chat completion
 response = requests.post(
@@ -112,7 +112,7 @@ print(response.json())
 ```python
 import requests
 
-url = "https://YOUR_MODAL_USERNAME--bootstrap-modal-vllm-generate-stream.modal.run"
+url = "https://YOUR_MODAL_USERNAME--vllm-forge-generate-stream.modal.run"
 
 response = requests.post(
     url,
@@ -222,8 +222,8 @@ SYSTEM_MESSAGE=You are an expert programmer.
 ## 📝 Project Structure
 
 ```
-bootstrap-modal-vllm/
-├── src/bootstrap_modal_vllm/
+vllm-forge/
+├── src/vllm_forge/
 │   ├── api.py              # Modal app & FastAPI endpoints
 │   ├── settings.py         # Configuration with env var support
 │   ├── prompt.py           # Prompt formatting utilities
@@ -250,7 +250,7 @@ This template is perfect for:
 
 ### Custom Prompt Templates
 
-Edit `src/bootstrap_modal_vllm/prompt.py`:
+Edit `src/vllm_forge/prompt.py`:
 
 ```python
 def create_prompt(text: str) -> list[dict]:
@@ -287,7 +287,7 @@ The template includes an optional `html-to-text` endpoint that demonstrates proc
 ```python
 import requests
 
-url = "https://YOUR_MODAL_USERNAME--bootstrap-modal-vllm-html-to-text.modal.run"
+url = "https://YOUR_MODAL_USERNAME--vllm-forge-html-to-text.modal.run"
 
 response = requests.post(
     url,
@@ -386,6 +386,6 @@ Check out the [examples/](examples/) directory for:
 
 ---
 
-**Need help?** Open an issue or reach out on [GitHub Discussions](https://github.com/YOUR_GITHUB_USERNAME/bootstrap-modal-vllm/discussions)
+**Need help?** Open an issue or reach out on [GitHub Discussions](https://github.com/YOUR_GITHUB_USERNAME/vllm-forge/discussions)
 
 **Star ⭐ this repo** if you find it useful!
