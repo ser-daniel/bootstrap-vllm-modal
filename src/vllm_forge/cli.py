@@ -9,9 +9,10 @@ Usage:
     python -m vllm_forge.cli --help
 """
 
-import json
+import os
 import pathlib
 import re
+import subprocess
 import sys
 from typing import Optional
 
@@ -463,9 +464,7 @@ def generate_spec(output_file: str, interactive: bool = True):
     print(f"\n✅ Spec saved to: {output_file}")
     print(f"\nNext steps:")
     print(f"  1. Review and edit: {output_file}")
-    print(
-        f"  2. Validate: python -m vllm_forge.cli validate-spec {output_file}"
-    )
+    print(f"  2. Validate: python -m vllm_forge.cli validate-spec {output_file}")
     print(f"  3. Deploy: modal deploy --spec {output_file}")
 
 
@@ -487,6 +486,74 @@ def list_spec_models(spec_file: str):
             f"    Scaling: {model.scaling.min_containers}-{model.scaling.max_containers} containers"
         )
         print()
+
+
+def deploy_multi_from_spec(spec_file: str, run_deploy: bool = False):
+    """Generate per-model specs from a multi-model YAML and (optionally) deploy.
+
+    This reuses the single-model API entrypoint so each model gets its own Modal
+    app / containers, while the original multi-model spec remains the source of
+    truth.
+    """
+
+    from vllm_forge.spec_loader import (
+        DeploymentSpec as YamlDeploymentSpec,
+    )
+    from vllm_forge.spec_loader import (
+        VLLMForgeSpec,
+        load_spec_from_yaml,
+    )
+
+    if not yaml:  # type: ignore[name-defined]
+        print("❌ Error: pyyaml not installed. Install with: pip install pyyaml")
+        sys.exit(1)
+
+    import yaml as _yaml  # local alias to avoid confusion
+
+    spec_path = pathlib.Path(spec_file)
+    base_spec = load_spec_from_yaml(spec_path)
+
+    print(f"\n🚀 Multi-model deploy from spec: {spec_file}\n")
+    print(f"Deployment: {base_spec.deployment.name}")
+    print(f"Models: {[m.name for m in base_spec.models]}\n")
+
+    for model in base_spec.models:
+        deployment_name = f"{base_spec.deployment.name}-{model.name}"
+        single_spec = VLLMForgeSpec(
+            deployment=YamlDeploymentSpec(
+                name=deployment_name,
+                description=base_spec.deployment.description,
+                version=base_spec.deployment.version,
+                tags=base_spec.deployment.tags,
+            ),
+            models=[model],
+        )
+
+        out_path = spec_path.with_name(f"{spec_path.stem}-{model.name}.yaml")
+        with out_path.open("w") as f:
+            _yaml.safe_dump(single_spec.model_dump(), f, sort_keys=False)
+
+        print(f"  • Model {model.name}")
+        print(f"    Spec: {out_path}")
+        print(f"    Command: SPEC_FILE={out_path} modal deploy src/vllm_forge/api.py")
+
+        if run_deploy:
+            env = dict(os.environ)  # type: ignore[name-defined]
+            env["SPEC_FILE"] = str(out_path)
+            try:
+                subprocess.run(
+                    ["modal", "deploy", "src/vllm_forge/api.py"],
+                    check=True,
+                    env=env,
+                )
+            except subprocess.CalledProcessError as exc:
+                print(f"    ❌ modal deploy failed for {model.name}: {exc}")
+
+    if not run_deploy:
+        print(
+            "\nDone. Run the above commands to deploy each model "
+            "(or re-run with --run to deploy automatically).\n"
+        )
 
 
 # ============================================================================
@@ -582,6 +649,21 @@ Examples:
     )
     list_spec_parser.add_argument("spec_file", help="Path to spec file")
 
+    # Deploy multi-model spec as multiple single-model apps
+    deploy_multi_parser = subparsers.add_parser(
+        "deploy-multi",
+        help=(
+            "Generate per-model specs from a multi-model YAML and "
+            "print or run modal deploy commands"
+        ),
+    )
+    deploy_multi_parser.add_argument("spec_file", help="Path to multi-model spec")
+    deploy_multi_parser.add_argument(
+        "--run",
+        action="store_true",
+        help="Actually run modal deploy for each generated spec",
+    )
+
     args = parser.parse_args()
 
     if not args.command:
@@ -614,6 +696,9 @@ Examples:
 
     elif args.command == "list-spec":
         list_spec_models(args.spec_file)
+
+    elif args.command == "deploy-multi":
+        deploy_multi_from_spec(args.spec_file, run_deploy=args.run)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,34 @@
+deployment:
+  name: gpt-oss-20b
+  description: null
+  version: null
+  tags: []
+models:
+  - name: gpt-oss-20b
+    model_id: openai/gpt-oss-20b
+    gpu:
+      type: A100-80GB
+      count: 1
+    vllm:
+      max_model_len: 32768
+      gpu_memory_utilization: 0.95
+      dtype: auto
+      enable_prefix_caching: true
+      trust_remote_code: true
+      enforce_eager: false
+      compilation_level: 1
+      use_cudagraph: true
+      async_scheduling: true
+      tool_call_parser: openai
+      enable_auto_tool_choice: true
+      tool_server: demo
+    sampling:
+      max_tokens: 18000
+      temperature: 0.5
+    scaling:
+      min_containers: 0
+      max_containers: 1
+      scaledown_window: 300
+      timeout: 3600
+      max_inputs: 256
+    system_message: You are a helpful AI assistant.

@@ -18,6 +18,10 @@ from vllm_forge.models import GenerateRequest, GenerateResponse
 
 logger = logging.getLogger(__name__)
 
+# Global registries used by the API gateway to avoid capturing Modal objects
+GLOBAL_DEPLOYMENT_SPEC: DeploymentSpec | None = None
+GLOBAL_MODEL_CLASSES: dict[str, Any] = {}
+
 
 class MultiModelDeployment:
     """
@@ -39,6 +43,7 @@ class MultiModelDeployment:
         self.image = create_vllm_image()
         self.volumes = create_volumes()
         self.inference_classes: dict[str, Any] = {}
+        self._api_registered = False
 
     def create_inference_class_for_model(self, model_spec: ModelSpec) -> Any:
         """
@@ -58,14 +63,8 @@ class MultiModelDeployment:
             from vllm.engine.arg_utils import AsyncEngineArgs
             from vllm.engine.async_llm_engine import AsyncLLMEngine
 
-        @self.app.cls(
-            image=self.image,
-            gpu=model_spec.gpu.modal_config,
-            scaledown_window=model_spec.scaling.scaledown_window,
-            timeout=model_spec.scaling.timeout,
-            volumes=self.volumes,
-        )
-        @modal.concurrent(max_inputs=model_spec.scaling.max_inputs)
+        sanitized_name = model_spec.name.replace("-", "_")
+
         class Inference:
             """vLLM inference engine for a specific model."""
 
@@ -213,6 +212,20 @@ class MultiModelDeployment:
                     logger.error(f"Error in {self.model_name}.generate_stream: {e}")
                     yield f"\n\nError: {str(e)}"
 
+        class_name = f"Inference_{sanitized_name}"
+        Inference.__name__ = class_name
+        Inference.__qualname__ = class_name
+        Inference.__module__ = __name__
+        Inference = modal.concurrent(max_inputs=model_spec.scaling.max_inputs)(Inference)
+        Inference = self.app.cls(
+            image=self.image,
+            gpu=model_spec.gpu.modal_config,
+            scaledown_window=model_spec.scaling.scaledown_window,
+            timeout=model_spec.scaling.timeout,
+            volumes=self.volumes,
+            serialized=True,
+        )(Inference)
+        globals()[class_name] = Inference
         return Inference
 
     def create_model_download_function(self, model_spec: ModelSpec) -> Any:
@@ -226,11 +239,8 @@ class MultiModelDeployment:
             Modal function for downloading the model
         """
 
-        @self.app.function(
-            timeout=3600,  # 1 hour for large models
-            image=self.image,
-            volumes={"/vol/model": self.volumes["/vol/model"]},
-        )
+        sanitized_name = model_spec.name.replace("-", "_")
+
         def download_model() -> None:
             """Download and cache model from HuggingFace."""
             from huggingface_hub import snapshot_download
@@ -252,6 +262,17 @@ class MultiModelDeployment:
             snapshot_download(**download_kwargs)
             logger.info(f"✓ Downloaded {model_spec.model_id}")
 
+        func_name = f"download_{sanitized_name}"
+        download_model.__name__ = func_name
+        download_model.__qualname__ = func_name
+        download_model.__module__ = __name__
+        download_model = self.app.function(
+            timeout=3600,  # 1 hour for large models
+            image=self.image,
+            volumes={"/vol/model": self.volumes["/vol/model"]},
+            serialized=True,
+        )(download_model)
+        globals()[func_name] = download_model
         return download_model
 
     def build_deployment(self) -> modal.App:
@@ -282,8 +303,76 @@ class MultiModelDeployment:
                 self.app, f"download_{model_spec.name.replace('-', '_')}", download_fn
             )
 
+        # Update global registry for gateway usage
+        global GLOBAL_DEPLOYMENT_SPEC, GLOBAL_MODEL_CLASSES
+        GLOBAL_DEPLOYMENT_SPEC = self.spec
+        GLOBAL_MODEL_CLASSES = self.inference_classes
+
         logger.info("✓ Deployment built successfully")
+        self._create_api_gateway()
         return self.app
+
+    def _create_api_gateway(self) -> None:
+        """Create a FastAPI gateway that routes to each model deployment."""
+
+        if self._api_registered:
+            return
+
+        from fastapi import FastAPI, HTTPException
+
+        spec = GLOBAL_DEPLOYMENT_SPEC
+        if spec is None:
+            raise RuntimeError("Deployment spec not initialized for API gateway")
+
+        fastapi_app = FastAPI(
+            title=f"{spec.deployment.name} API",
+            description=spec.deployment.description,
+            version=spec.deployment.version or "1.0",
+        )
+
+        @fastapi_app.get("/models")
+        def list_models() -> list[dict[str, Any]]:
+            """List all available models in this deployment."""
+            models = []
+            for model in spec.models:
+                models.append(
+                    {
+                        "name": model.name,
+                        "model_id": model.model_id,
+                        "gpu": f"{model.gpu.type.value} x{model.gpu.count}",
+                        "max_model_len": model.vllm.max_model_len,
+                        "max_tokens": model.sampling.max_tokens,
+                    }
+                )
+            return models
+
+        for model in spec.models:
+            route = f"/models/{model.name}/generate"
+
+            @fastapi_app.post(route)
+            async def generate_endpoint(
+                request: GenerateRequest,
+                _model=model.name,
+            ) -> GenerateResponse:
+                try:
+                    inference_cls = GLOBAL_MODEL_CLASSES[_model]
+                    return await inference_cls.generate.remote.aio(request)
+                except Exception as exc:  # pragma: no cover - propagated to client
+                    logger.error("Error during %s.generate: %s", _model, exc)
+                    raise HTTPException(status_code=500, detail=str(exc))
+
+        gateway_name = f"{spec.deployment.name.replace('-', '_')}_gateway"
+
+        def multi_model_api():
+            return fastapi_app
+
+        multi_model_api.__name__ = gateway_name
+        multi_model_api.__qualname__ = gateway_name
+        multi_model_api.__module__ = __name__
+        multi_model_api = modal.asgi_app()(multi_model_api)
+        multi_model_api = self.app.function(image=self.image, serialized=True)(multi_model_api)
+        globals()[gateway_name] = multi_model_api
+        self._api_registered = True
 
     def get_inference_class(self, model_name: str) -> Any:
         """

@@ -1,0 +1,31 @@
+deployment:
+  name: gpt-oss-120b-fp8-dynamic
+  description: null
+  version: null
+  tags: []
+models:
+  - name: gpt-oss-120b-fp8-dynamic
+    model_id: RedHatAI/gpt-oss-120b-FP8-dynamic
+    revision: null
+    gpu:
+      type: H100
+      count: 2
+    vllm:
+      max_model_len: 64800
+      gpu_memory_utilization: 0.98
+      dtype: auto
+      max-num-batched-tokens: 16348
+      enable-prefix-caching: true
+      enable-chunked-prefill: true
+      enable-auto-tool-choice: true
+      tool-call-parser: openai
+      enable_prefix_caching: true
+    sampling:
+      max_tokens: 64800
+    scaling:
+      min_containers: 0
+      max_containers: 1
+      scaledown_window: 300
+      timeout: 3600
+      max_inputs: 256
+    system_message: You are a helpful AI assistant.

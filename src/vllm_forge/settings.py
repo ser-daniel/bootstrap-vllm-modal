@@ -1,3 +1,4 @@
+import logging
 import os
 import pathlib
 from enum import Enum
@@ -5,6 +6,8 @@ from typing import Any
 
 import pydantic
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 VLLMConfig = Any  # can't install and use vllm in local env without cuda :(
 
@@ -131,6 +134,10 @@ class ModelEngineSettings(BindVLLMConfig):
         default=8192,
         description="Maximum sequence length (context window)",
     )
+    max_num_seqs: int = Field(
+        default=1024,
+        description="Maximum number of sequences to run simultaneously",
+    )
     enable_prefix_caching: bool = Field(
         default=True,
         description="Enable prefix caching for faster repeated prompts",
@@ -146,6 +153,22 @@ class ModelEngineSettings(BindVLLMConfig):
     enforce_eager: bool = Field(
         default=False,
         description="Disable CUDA graphs (use if you encounter issues)",
+    )
+    async_scheduling: bool = Field(
+        default=False,
+        description="Enable async scheduling to overlap CPU/GPU work",
+    )
+    tool_call_parser: str | None = Field(
+        default=None,
+        description="Parser for tool/function calls (e.g., 'openai')",
+    )
+    enable_auto_tool_choice: bool = Field(
+        default=False,
+        description="Automatically select tools for function calling",
+    )
+    tool_server: str | None = Field(
+        default=None,
+        description="Comma-separated tool server endpoints or 'demo' for built-ins",
     )
     compilation_params: ModelCompilationParams = Field(
         default_factory=ModelCompilationParams,
@@ -236,11 +259,11 @@ class ModalContainerSettings(BaseModel):
         description="Minimum containers (0 = scale to zero for cost savings)",
     )
     max_containers: int = Field(
-        default=10,
+        default=1,
         description="Maximum containers for auto-scaling",
     )
     scaledown_window: int = Field(
-        default=300,
+        default=1200,
         description="Seconds to wait before scaling down idle containers",
     )
     timeout: int = Field(
@@ -248,11 +271,11 @@ class ModalContainerSettings(BaseModel):
         description="Maximum container lifetime in seconds (1 hour)",
     )
     container_idle_timeout: int = Field(
-        default=300,
+        default=600,
         description="Seconds before idle container shuts down",
     )
     max_inputs: int = Field(
-        default=512,
+        default=10,
         description="Maximum concurrent inputs per container",
     )
     # Specific timeouts for different operations
@@ -272,7 +295,8 @@ class ModalContainerSettings(BaseModel):
 
 # Model cache directory (on Modal volume)
 model_dir = pathlib.Path("/vol/model")
-local_dir = pathlib.Path(__file__).parent.parent
+# Project root directory (for accessing specs, etc.)
+local_dir = pathlib.Path(__file__).parent.parent.parent
 
 
 class Defaults(BaseModel):
@@ -287,6 +311,9 @@ class Defaults(BaseModel):
     - TENSOR_PARALLEL_SIZE: Number of GPUs
     - TEMPERATURE: Sampling temperature
     - MAX_TOKENS: Max generation tokens
+
+    Or use a YAML spec file:
+    - SPEC_FILE: Path to YAML spec file (e.g., specs/modal-agenticlab.yaml)
 
     Examples of popular models:
 
@@ -321,6 +348,7 @@ class Defaults(BaseModel):
     spec_file: pathlib.Path | None = (
         pathlib.Path(os.getenv("SPEC_FILE")) if os.getenv("SPEC_FILE") else None
     )
+    deployment_name: str | None = None
 
     base: ModelBaseSettings = ModelBaseSettings(
         name=os.getenv("MODEL_NAME", "meta-llama/Llama-3.2-3B-Instruct"),
@@ -344,12 +372,18 @@ class Defaults(BaseModel):
         tensor_parallel_size=int(os.getenv("TENSOR_PARALLEL_SIZE", "1")),
         dtype=os.getenv("DTYPE", "auto"),
         max_model_len=int(os.getenv("MAX_MODEL_LEN", "8192")),
+        max_num_seqs=int(os.getenv("MAX_NUM_SEQS", "1024")),
         enable_prefix_caching=os.getenv("ENABLE_PREFIX_CACHING", "true").lower()
         == "true",
         trust_remote_code=os.getenv("TRUST_REMOTE_CODE", "false").lower() == "true",
         disable_custom_all_reduce=os.getenv("DISABLE_CUSTOM_ALL_REDUCE", "true").lower()
         == "true",
         enforce_eager=os.getenv("ENFORCE_EAGER", "false").lower() == "true",
+        async_scheduling=os.getenv("ASYNC_SCHEDULING", "false").lower() == "true",
+        tool_call_parser=os.getenv("TOOL_CALL_PARSER"),
+        enable_auto_tool_choice=os.getenv("ENABLE_AUTO_TOOL_CHOICE", "false").lower()
+        == "true",
+        tool_server=os.getenv("TOOL_SERVER"),
         compilation_params=ModelCompilationParams(
             level=int(os.getenv("COMPILATION_LEVEL", "0")),
             use_cudagraph=os.getenv("USE_CUDAGRAPH", "false").lower() == "true",
@@ -387,4 +421,84 @@ class Defaults(BaseModel):
     )
 
 
-defaults = Defaults()
+def load_defaults_from_spec(spec_file: pathlib.Path | str) -> Defaults:
+    """
+    Load configuration from a YAML spec file.
+
+    Args:
+        spec_file: Path to the YAML spec file
+
+    Returns:
+        Defaults object with settings from the first model in the spec
+    """
+    from vllm_forge.spec_loader import load_spec_from_yaml, spec_to_settings
+
+    spec = load_spec_from_yaml(spec_file)
+
+    if not spec.models:
+        raise ValueError(f"No models defined in spec file: {spec_file}")
+
+    # Use the first model from the spec
+    model_spec = spec.models[0]
+    logger.info(f"Loading model configuration: {model_spec.model_id}")
+    logger.info(f"  GPU: {model_spec.gpu.type} x{model_spec.gpu.count}")
+    logger.info(f"  Max model len: {model_spec.vllm.max_model_len}")
+    logger.info(f"  Max tokens: {model_spec.sampling.max_tokens}")
+    logger.info(f"  Temperature: {model_spec.sampling.temperature}")
+
+    base, engine, sampling, prompt, gpu, container = spec_to_settings(
+        model_spec, model_dir.as_posix()
+    )
+
+    # Create a new Defaults object with the spec settings
+    # We need to create it without going through __init__ to avoid env var parsing
+    defaults_dict = {
+        "local_dir": local_dir,
+        "deployment_mode": DeploymentMode.SINGLE_MODEL,
+        "spec_file": pathlib.Path(spec_file),
+        "deployment_name": spec.deployment.name,
+        "base": base,
+        "sampling": sampling,
+        "engine": engine,
+        "prompt": prompt,
+        "gpu": gpu,
+        "batch": BatchProcessingSettings(),  # Use defaults for batch
+        "container": container,
+    }
+
+    logger.info(f"Configuration loaded successfully from {spec_file}")
+    return Defaults.model_construct(**defaults_dict)
+
+
+# Load defaults based on environment - this happens at module import time
+# BEFORE any Modal classes are created
+def _initialize_defaults() -> Defaults:
+    """Initialize defaults from YAML spec or environment variables."""
+    spec_file_env = os.getenv("SPEC_FILE")
+    if spec_file_env:
+        # If SPEC_FILE is set, load from YAML
+        spec_path = pathlib.Path(spec_file_env)
+        logger.info(f"SPEC_FILE environment variable set to: {spec_file_env}")
+
+        # Handle path transformation for Modal container
+        # If path starts with "specs/" and doesn't exist, try /specs/
+        if not spec_path.exists() and spec_file_env.startswith("specs/"):
+            container_path = pathlib.Path("/") / spec_file_env
+            logger.info(
+                f"Local path not found, trying container path: {container_path}"
+            )
+            if container_path.exists():
+                spec_path = container_path
+                logger.info(f"Using container path: {spec_path}")
+            else:
+                logger.warning(f"Container path also not found: {container_path}")
+
+        logger.info(f"Loading configuration from spec file: {spec_path}")
+        return load_defaults_from_spec(spec_path)
+    else:
+        # Otherwise use environment variables
+        logger.info("No SPEC_FILE set, using environment variables for configuration")
+        return Defaults()
+
+
+defaults = _initialize_defaults()

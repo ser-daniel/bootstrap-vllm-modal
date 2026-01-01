@@ -1,0 +1,36 @@
+deployment:
+  name: deepseek-r1-distill-llama-70b-fp8-dynamic
+  description: null
+  version: null
+  tags: []
+models:
+  - name: deepseek-r1-distill-llama-70b-fp8-dynamic
+    model_id: JamAndTeaStudios/DeepSeek-R1-Distill-Llama-70B-FP8-Dynamic
+    revision: null
+    gpu:
+      type: H100
+      count: 2
+    vllm:
+      max_model_len: 12824
+      gpu_memory_utilization: 0.9
+      dtype: auto
+      enable_prefix_caching: true
+      trust_remote_code: true
+      enforce_eager: false
+      compilation_level: 1
+      use_cudagraph: true
+    sampling:
+      max_tokens: 2048
+      temperature: 0.7
+      top_p: 0.9
+      top_k: 50
+      repetition_penalty: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+    scaling:
+      min_containers: 0
+      max_containers: 1
+      scaledown_window: 300
+      timeout: 3600
+      max_inputs: 256
+    system_message: You are a helpful AI assistant.

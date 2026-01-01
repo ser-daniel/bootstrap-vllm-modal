@@ -1,67 +1,36 @@
 """
 vLLM Forge API
 
-This is the main entry point for deploying vLLM inference on Modal.
-It provides REST API endpoints for text generation with any HuggingFace model.
-
-Key Features:
-- Single and batch generation
-- Streaming support
-- Multi-model deployments
-- Configurable via environment variables or YAML specs
-- Auto-scaling with Modal
+OpenAI-compatible vLLM server on Modal using subprocess approach.
+Based on Modal's official vLLM example for maximum compatibility.
 
 Usage:
-    modal deploy src/vllm_forge/api.py
+    # Deploy with YAML spec:
+    SPEC_FILE=specs/modal-agenticlab-deepseek-r1-distill-awq.yaml modal deploy src/vllm_forge/api.py
 
-    # With custom model:
-    MODEL_NAME=mistralai/Mistral-7B-Instruct-v0.3 modal deploy src/vllm_forge/api.py
+    # Deploy with environment variables:
+    MODEL_NAME=meta-llama/Llama-3.2-3B-Instruct modal deploy src/vllm_forge/api.py
 """
 
-import json
 import logging
-import os
 import pathlib
+import subprocess
 
 import modal
-from fastapi import HTTPException
-from fastapi.responses import StreamingResponse
 
-from vllm_forge import __version__
-from vllm_forge.image import image, model_cache, volumes
-from vllm_forge.inference import create_inference_class
-from vllm_forge.models import (
-    BatchGenerateRequest,
-    BatchGenerateResponse,
-    GenerateRequest,
-    GenerateResponse,
-    HealthCheckResponse,
-    Message,
-    ModelInfoResponse,
-)
+from vllm_forge.image import image, model_cache
 from vllm_forge.settings import defaults
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Create Modal app
-app = modal.App(
-    "vllm-forge",
-    image=image,
-)
+# Create Modal app with deployment-specific name if available
+app_name = defaults.deployment_name if defaults.deployment_name else "vllm-forge"
+app = modal.App(app_name, image=image)
 
-# Import vLLM components within image context (needed for download function)
-with image.imports():
-    import time
-    import uuid
-    from collections.abc import AsyncIterator
-
-    from transformers import AutoTokenizer
-    from vllm import SamplingParams
-    from vllm.config import CompilationConfig
-    from vllm.engine.arg_utils import AsyncEngineArgs
-    from vllm.engine.async_llm_engine import AsyncLLMEngine
+MINUTES = 60  # seconds
+VLLM_PORT = 8000
 
 
 # ============================================================================
@@ -77,13 +46,16 @@ with image.imports():
 def download_model() -> None:
     """
     Download and cache the model from HuggingFace.
-
-    This function is called before the inference engine starts to ensure
-    the model is available in the persistent volume.
     """
     from huggingface_hub import snapshot_download
 
-    model_path = pathlib.Path(defaults.base.path) / defaults.base.name
+    base_path = (
+        str(defaults.base.path)
+        if isinstance(defaults.base.path, pathlib.Path)
+        else defaults.base.path
+    )
+    model_path = pathlib.Path(base_path) / defaults.base.name
+
     if model_path.exists() and any(model_path.iterdir()):
         logger.info(f"Model already exists at {model_path}, skipping download")
         return
@@ -101,189 +73,163 @@ def download_model() -> None:
 
 
 # ============================================================================
-# INFERENCE CLASS
-# ============================================================================
-
-# Create the Inference class with current configuration
-Inference = create_inference_class(app, image, volumes)
-
-
-# ============================================================================
-# HEALTH & INFO ENDPOINTS
+# VLLM SERVER
 # ============================================================================
 
 
-@app.function(timeout=defaults.container.health_check_timeout)
-@modal.web_endpoint(method="GET", label="health")
-def health_check() -> HealthCheckResponse:
+def get_gpu_config() -> str:
+    """Get GPU configuration string from defaults."""
+    gpu_count = (
+        defaults.gpu.gpu_count
+        if defaults.gpu.gpu_count
+        else defaults.engine.tensor_parallel_size
+    )
+    if gpu_count > 1:
+        return f"{defaults.gpu.gpu_type}:{gpu_count}"
+    else:
+        return defaults.gpu.gpu_type
+
+
+@app.function(
+    image=image,
+    gpu=get_gpu_config(),
+    scaledown_window=defaults.container.scaledown_window,
+    timeout=10 * MINUTES,
+    max_containers=defaults.container.max_containers,
+    volumes={"/vol/model": model_cache},
+)
+@modal.web_server(port=VLLM_PORT, startup_timeout=10 * MINUTES)
+def serve():
     """
-    Health check endpoint for monitoring and load balancers.
+    Start vLLM server using subprocess.
 
-    Returns basic information about the deployment status.
+    This matches Modal's official example approach for maximum compatibility.
     """
-    return HealthCheckResponse(
-        status="healthy",
-        model=defaults.base.name,
-        version=__version__,
+    # Resolve model path
+    base_path = (
+        str(defaults.base.path)
+        if isinstance(defaults.base.path, pathlib.Path)
+        else defaults.base.path
+    )
+    model_path = pathlib.Path(base_path) / defaults.base.name
+    model_path_str = str(model_path)
+
+    logger.info(f"Starting vLLM server for model: {defaults.base.name}")
+    logger.info(f"Model path: {model_path_str}")
+    logger.info(f"GPU config: {get_gpu_config()}")
+
+    # Build vLLM serve command
+    cmd = [
+        "vllm",
+        "serve",
+        model_path_str,
+        "--host",
+        "0.0.0.0",
+        "--port",
+        str(VLLM_PORT),
+    ]
+
+    # Model serving configuration
+    cmd.extend(
+        [
+            "--served-model-name",
+            defaults.base.name,
+        ]
     )
 
+    if defaults.base.revision:
+        cmd.extend(["--revision", defaults.base.revision])
 
-@app.function(timeout=defaults.container.health_check_timeout)
-@modal.web_endpoint(method="GET", label="info")
-def model_info() -> ModelInfoResponse:
-    """
-    Get model configuration and deployment information.
-
-    Useful for clients to discover model capabilities and limits.
-    """
-    return ModelInfoResponse(
-        model_name=defaults.base.name,
-        max_tokens=defaults.sampling.max_tokens,
-        max_model_len=defaults.engine.max_model_len,
-        gpu_type=defaults.gpu.gpu_type,
-        gpu_count=(
-            defaults.gpu.gpu_count
-            if defaults.gpu.gpu_count
-            else defaults.engine.tensor_parallel_size
-        ),
-        tensor_parallel_size=defaults.engine.tensor_parallel_size,
-        temperature=defaults.sampling.temperature,
-        enable_prefix_caching=defaults.engine.enable_prefix_caching,
+    # Engine configuration
+    cmd.extend(
+        [
+            "--gpu-memory-utilization",
+            str(defaults.engine.gpu_memory_utilization),
+            "--tensor-parallel-size",
+            str(defaults.engine.tensor_parallel_size),
+            "--max-model-len",
+            str(defaults.engine.max_model_len),
+            "--dtype",
+            defaults.engine.dtype,
+            "--max-num-seqs",
+            str(defaults.engine.max_num_seqs),
+        ]
     )
 
+    # Optional flags
+    if defaults.engine.enable_prefix_caching:
+        cmd.append("--enable-prefix-caching")
 
-# ============================================================================
-# GENERATION ENDPOINTS
-# ============================================================================
+    if defaults.engine.trust_remote_code:
+        cmd.append("--trust-remote-code")
 
+    if defaults.engine.disable_custom_all_reduce:
+        cmd.append("--disable-custom-all-reduce")
 
-@app.function(
-    timeout=defaults.container.timeout,
-    min_containers=defaults.container.min_containers,
-)
-@modal.fastapi_endpoint(method="POST", label="generate")
-async def generate(request: GenerateRequest) -> GenerateResponse:
-    """
-    Generate text from a prompt or conversation.
+    if defaults.engine.enforce_eager:
+        cmd.append("--enforce-eager")
+    else:
+        cmd.append("--no-enforce-eager")
 
-    This endpoint supports both chat-style messages and raw prompts.
-    Parameters can be overridden per-request or use configured defaults.
+    if defaults.engine.async_scheduling:
+        cmd.append("--async-scheduling")
 
-    Example with messages:
-    ```json
-    {
-      "messages": [
-        {"role": "user", "content": "What is the capital of France?"}
-      ],
-      "temperature": 0.7,
-      "max_tokens": 100
-    }
-    ```
+    if defaults.engine.tool_call_parser:
+        cmd.extend(["--tool-call-parser", defaults.engine.tool_call_parser])
 
-    Example with raw prompt:
-    ```json
-    {
-      "prompt": "Once upon a time",
-      "temperature": 0.9,
-      "max_tokens": 200
-    }
-    ```
-    """
-    try:
-        inference = Inference()
-        return await inference.generate.remote.aio(request)
-    except Exception as e:
-        logger.error(f"Error in generate endpoint: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+    if defaults.engine.enable_auto_tool_choice:
+        cmd.append("--enable-auto-tool-choice")
 
+    if defaults.engine.tool_server:
+        cmd.extend(["--tool-server", defaults.engine.tool_server])
 
-@app.function(
-    timeout=defaults.container.timeout,
-    min_containers=defaults.container.min_containers,
-)
-@modal.fastapi_endpoint(method="POST", label="generate-stream")
-async def generate_stream(request: GenerateRequest):
-    """
-    Generate text with streaming response.
+    # Compilation configuration
+    compilation_level = defaults.engine.compilation_params.level
+    use_cudagraph = defaults.engine.compilation_params.use_cudagraph
 
-    Returns text chunks as they are generated in Server-Sent Events format.
-    Useful for progressive display in user interfaces.
+    if compilation_level > 0:
+        cmd.extend(["--compilation-config", f'{{"level": {compilation_level}}}'])
 
-    The stream ends with a "data: [DONE]" message.
-    """
-    try:
-        inference = Inference()
+    if use_cudagraph:
+        cmd.extend(["--compilation-config", '{"use_cudagraph": true}'])
 
-        async def stream_generator():
-            async for chunk in inference.generate_stream.remote_gen.aio(request):
-                yield f"data: {json.dumps({'text': chunk})}\n\n"
-            yield "data: [DONE]\n\n"
+    logger.info(f"Starting vLLM with command: {' '.join(cmd)}")
 
-        return StreamingResponse(stream_generator(), media_type="text/event-stream")
-    except Exception as e:
-        logger.error(f"Error in generate_stream endpoint: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.function(
-    timeout=defaults.container.timeout,
-    min_containers=defaults.container.min_containers,
-)
-@modal.concurrent(max_inputs=defaults.container.api_max_inputs)
-@modal.fastapi_endpoint(method="POST", label="generate-batch")
-async def generate_batch(request: BatchGenerateRequest) -> BatchGenerateResponse:
-    """
-    Generate text for multiple requests in parallel.
-
-    Efficiently processes multiple prompts concurrently,
-    improving throughput for batch workloads.
-
-    Example:
-    ```json
-    {
-      "requests": [
-        {"messages": [{"role": "user", "content": "What is 2+2?"}]},
-        {"messages": [{"role": "user", "content": "What is the capital of Japan?"}]},
-        {"prompt": "Complete this: The sky is"}
-      ]
-    }
-    ```
-    """
-    try:
-        inference = Inference()
-        responses = await inference.generate_batch.remote.aio(request.requests)
-        return BatchGenerateResponse(responses=responses)
-    except Exception as e:
-        logger.error(f"Error in generate_batch endpoint: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+    # Start vLLM server
+    subprocess.Popen(cmd)
 
 
 # ============================================================================
-# CLI COMMANDS (for local testing)
+# CLI COMMANDS
 # ============================================================================
 
 
 @app.local_entrypoint()
 def main():
     """
-    Test the inference locally.
-
-    Run with: modal run src/vllm_forge/api.py
+    Test the deployment configuration.
     """
-    print(f"Testing {defaults.base.name}...")
-    print(f"GPU: {defaults.gpu.gpu_config}")
+    config_source = "YAML spec" if defaults.spec_file else "environment variables"
+    print(f"\n{'=' * 60}")
+    print(f"vLLM Forge - Configuration from {config_source}")
+    print(f"{'=' * 60}")
+
+    if defaults.spec_file:
+        print(f"Spec file: {defaults.spec_file}")
+        print(f"Deployment: {defaults.deployment_name}")
+
+    print(f"Model: {defaults.base.name}")
+    print(f"GPU: {get_gpu_config()}")
     print(f"Max tokens: {defaults.sampling.max_tokens}")
-    print(f"Max model length: {defaults.engine.max_model_len}\n")
+    print(f"Max model length: {defaults.engine.max_model_len}")
+    print(f"Temperature: {defaults.sampling.temperature}")
+    print(f"{'=' * 60}\n")
 
-    # Test single generation
-    request = GenerateRequest(
-        messages=[Message(role="user", content="What is the capital of France?")],
-        max_tokens=100,
-    )
-
-    inference = Inference()
-    result = inference.generate.remote(request)
-
-    print(f"📝 Generated text:\n{result.text}")
-    print(f"\n📊 Tokens: {result.tokens}, Prompt tokens: {result.prompt_tokens}")
-    print("\n✅ Test completed successfully!")
+    print("This deployment uses vLLM's OpenAI-compatible server.")
+    print("Available endpoints:")
+    print("  - POST /v1/chat/completions")
+    print("  - POST /v1/completions")
+    print("  - GET  /v1/models")
+    print("  - GET  /health")
+    print("\nDeploy with: modal deploy src/vllm_forge/api.py")
+    print("✅ Configuration validated successfully!")

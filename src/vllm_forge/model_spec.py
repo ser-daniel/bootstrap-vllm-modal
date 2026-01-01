@@ -97,6 +97,22 @@ class VLLMConfig(BaseModel):
         default=False,
         description="Use CUDA graphs for optimization",
     )
+    async_scheduling: bool = Field(
+        default=False,
+        description="Enable async scheduling for higher throughput",
+    )
+    tool_call_parser: str | None = Field(
+        default=None,
+        description="Parser to use for tool/function calls (e.g., 'openai')",
+    )
+    enable_auto_tool_choice: bool = Field(
+        default=False,
+        description="Enable automatic tool choice for function calling",
+    )
+    tool_server: str | None = Field(
+        default=None,
+        description="Comma-separated MCP/other tool server endpoints or 'demo'",
+    )
 
     @field_validator("gpu_memory_utilization")
     @classmethod
@@ -139,10 +155,10 @@ class ScalingConfig(BaseModel):
         default=0, ge=0, description="Minimum containers (0 = scale to zero)"
     )
     max_containers: int = Field(
-        default=10, ge=1, description="Maximum containers for auto-scaling"
+        default=1, ge=1, description="Maximum containers for auto-scaling"
     )
     scaledown_window: int = Field(
-        default=300,
+        default=600,
         ge=0,
         description="Seconds before scaling down idle containers",
     )
@@ -150,7 +166,7 @@ class ScalingConfig(BaseModel):
         default=3600, ge=60, description="Maximum container lifetime (seconds)"
     )
     max_inputs: int = Field(
-        default=512, ge=1, description="Maximum concurrent inputs per container"
+        default=20, ge=1, description="Maximum concurrent inputs per container"
     )
 
     @field_validator("max_containers")
